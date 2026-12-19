@@ -11,6 +11,8 @@
 ![C++17][cpp-badge]
 ![Header-only][header-only-badge]
 
+[![Tests][tests-badge]][tests]
+
 ![Stars][stars-badge]
 [![Issues][issues-badge]][issues]
 
@@ -148,6 +150,8 @@ just sanitize   # The same, with AddressSanitizer and UBSan.
 [priwo.cpp]: https://github.com/astrogewgaw/priwo.cpp
 [issues]: https://github.com/astrogewgaw/priwo.cpp/issues
 [dependency_hell]: https://en.wikipedia.org/wiki/Dependency_hell
+[tests]: https://github.com/astrogewgaw/priwo.cpp/actions/workflows/tests.yml
+[tests-badge]: https://img.shields.io/github/actions/workflow/status/astrogewgaw/priwo.cpp/tests.yml?branch=main&style=for-the-badge
 [cpp-badge]: https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=cplusplus
 [header-only-badge]: https://img.shields.io/badge/header--only-yes-brightgreen?style=for-the-badge
 [stars-badge]: https://img.shields.io/github/stars/astrogewgaw/priwo.cpp?style=for-the-badge
