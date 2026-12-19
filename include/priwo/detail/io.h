@@ -12,10 +12,17 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(_WIN32)
+#  include <sys/types.h>  // off_t, for fseeko/ftello
+#endif
+
+#if defined(__MINGW32__)
+#  define PRIWO_PRINTF_FORMAT(f, a) __attribute__((format(__MINGW_PRINTF_FORMAT, f, a)))
+#elif defined(__GNUC__) || defined(__clang__)
 #  define PRIWO_PRINTF_FORMAT(f, a) __attribute__((format(printf, f, a)))
 #else
 #  define PRIWO_PRINTF_FORMAT(f, a)
@@ -25,23 +32,58 @@ namespace priwo {
 
   namespace fs = std::filesystem;
 
+  namespace detail {
+    /// A path as UTF-8, whichever the platform's native encoding (on Windows,
+    /// path::string() throws for characters outside the current code page).
+    inline std::string path_string(const fs::path& path) {
+#if defined(__cpp_char8_t)
+      const auto s = path.u8string();
+      return std::string(s.begin(), s.end());
+#else
+      return path.u8string();
+#endif
+    }
+  }  // namespace detail
+
   /// Exception thrown by every priwo reader and writer.
   class Error : public std::runtime_error {
    public:
     using std::runtime_error::runtime_error;
     Error(const fs::path& path, const std::string& what)
-        : std::runtime_error(path.string() + ": " + what) {}
+        : std::runtime_error(detail::path_string(path) + ": " + what) {}
   };
 
   namespace detail {
+
+    /// Open a file in binary mode ("rb" or "wb"). Text mode is never used, so
+    /// that files are written byte for byte the same on every platform.
+    inline FILE* open_file(const fs::path& path, const char* mode) {
+#if defined(_WIN32)
+      // Native Windows paths are UTF-16: open them with the wide API, so that
+      // paths outside the current code page work.
+      const wchar_t* wmode = mode[0] == 'r' ? L"rb" : L"wb";
+#  if defined(_MSC_VER)
+      FILE* f = nullptr;
+      const errno_t rc = _wfopen_s(&f, path.c_str(), wmode);
+      if (rc != 0) errno = rc;
+      return f;
+#  else
+      return _wfopen(path.c_str(), wmode);
+#  endif
+#else
+      return std::fopen(path.c_str(), mode[0] == 'r' ? "rb" : "wb");
+#endif
+    }
 
     /// RAII wrapper around a C stdio stream that remembers its path, so that
     /// every error message can name the offending file.
     class File {
      public:
-      File(const fs::path& path, const char* mode)
-          : path_(path), f_(std::fopen(path.c_str(), mode)) {
-        if (!f_) fail(std::string("cannot open file: ") + std::strerror(errno));
+      /// Open `path` for reading ("rb") or writing ("wb").
+      File(const fs::path& path, const char* mode) : path_(path) {
+        errno = 0;
+        f_.reset(open_file(path, mode));
+        if (!f_) fail("cannot open file: " + std::generic_category().message(errno));
       }
 
       FILE* get() const noexcept { return f_.get(); }
@@ -88,23 +130,39 @@ namespace priwo {
         write_bytes(data, n * sizeof(T));
       }
 
-      long tell() const { return std::ftell(get()); }
-
-      void seek(long offset, int whence = SEEK_SET) {
-        if (std::fseek(get(), offset, whence) != 0) fail("seek error");
+      /// Current position, in bytes (64-bit on every platform).
+      std::int64_t tell() const {
+#if defined(_WIN32)
+        const std::int64_t pos = _ftelli64(get());
+#else
+        const std::int64_t pos = ftello(get());
+#endif
+        if (pos < 0) fail("cannot get file position");
+        return pos;
       }
 
-      /// Read one line (without its trailing newline). Returns false at EOF.
+      void seek(std::int64_t offset, int whence = SEEK_SET) {
+#if defined(_WIN32)
+        const int rc = _fseeki64(get(), offset, whence);
+#else
+        const int rc = fseeko(get(), static_cast<off_t>(offset), whence);
+#endif
+        if (rc != 0) fail("seek error");
+      }
+
+      /// Read one line, without its line ending (LF or CRLF). Returns false
+      /// at EOF.
       bool getline(std::string& line) {
         line.clear();
         int c;
         bool any = false;
         while ((c = std::fgetc(get())) != EOF) {
           any = true;
-          if (c == '\n') return true;
+          if (c == '\n') break;
           line.push_back(static_cast<char>(c));
         }
         if (std::ferror(get())) fail("read error");
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         return any;
       }
 
@@ -171,6 +229,36 @@ namespace priwo {
       if (t.empty() || end == t.c_str() || errno == ERANGE)
         throw Error("cannot convert '" + s + "' to an integer (" + what + ")");
       return v;
+    }
+
+    /// Parse a double at `p`, skipping leading whitespace, and advance `p`
+    /// past it. Returns false if there is no number there.
+    inline bool scan_double(const char*& p, double& out) {
+      char* end = nullptr;
+      out = std::strtod(p, &end);
+      if (end == p) return false;
+      p = end;
+      return true;
+    }
+
+    /// Parse a base-10 int at `p`, skipping leading whitespace, and advance
+    /// `p` past it. Returns false if there is no number there.
+    inline bool scan_int(const char*& p, int& out) {
+      char* end = nullptr;
+      errno = 0;
+      const long v = std::strtol(p, &end, 10);
+      if (end == p || errno == ERANGE || v < INT32_MIN || v > INT32_MAX) return false;
+      out = static_cast<int>(v);
+      p = end;
+      return true;
+    }
+
+    /// Skip whitespace, then the character `c` if it is next.
+    inline bool scan_char(const char*& p, char c) {
+      while (std::isspace(static_cast<unsigned char>(*p))) ++p;
+      if (*p != c) return false;
+      ++p;
+      return true;
     }
 
     /// snprintf into a std::string.

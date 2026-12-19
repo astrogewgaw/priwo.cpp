@@ -1,0 +1,3 @@
+# Test data must be checked out byte for byte: several tests compare files
+# written by priwo with these, so line endings must never be converted.
+tests/data/** -text

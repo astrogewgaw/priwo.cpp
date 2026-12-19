@@ -10,6 +10,8 @@ add_executable(priwo_tests main.cc ${PRIWO_TEST_SOURCES})
 target_link_libraries(priwo_tests PRIVATE priwo::priwo doctest::doctest)
 target_compile_definitions(priwo_tests PRIVATE PRIWO_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
 set_target_properties(priwo_tests PROPERTIES CXX_EXTENSIONS NO)
+# The tests contain UTF-8 string literals (non-ASCII names and paths).
+target_compile_options(priwo_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 # Compile every public header in a translation unit of its own, to make sure
 # that each one is self-contained.

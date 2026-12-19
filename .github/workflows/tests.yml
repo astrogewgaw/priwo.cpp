@@ -30,6 +30,10 @@ jobs:
             os: macos-latest
             cxx: clang++
             flags: -Wall -Wextra -Wpedantic -Werror
+          - name: Windows (MSVC)
+            os: windows-latest
+            cxx: cl
+            flags: /W4 /WX /EHsc /GR /permissive-
           - name: Linux (GCC, ASan + UBSan)
             os: ubuntu-latest
             cxx: g++
@@ -54,6 +58,49 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+
+      # --config/-C select the configuration for multi-config generators
+      # (Visual Studio); single-config generators ignore them.
+      - name: Build
+        run: cmake --build build --parallel --config Debug
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -C Debug
+
+  mingw:
+    name: Windows (MinGW-w64 GCC)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - uses: actions/cache@v4
+        with:
+          path: .cpm-cache
+          key: cpm-mingw-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Werror"
 
       - name: Build
         run: cmake --build build --parallel

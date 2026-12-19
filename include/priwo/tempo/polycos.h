@@ -52,7 +52,7 @@ namespace priwo {
     inline std::vector<Polyco> readpolycos(const fs::path& path) {
       using priwo::detail::to_double;
       using priwo::detail::to_long;
-      priwo::detail::File f(path, "r");
+      priwo::detail::File f(path, "rb");
       std::vector<Polyco> polycos;
       std::string line;
       while (f.getline(line)) {
@@ -95,7 +95,7 @@ namespace priwo {
 
     /// Write blocks in TEMPO's polyco layout.
     inline void writepolycos(const fs::path& path, const std::vector<Polyco>& polycos) {
-      priwo::detail::File f(path, "w");
+      priwo::detail::File f(path, "wb");
       for (const auto& p : polycos) {
         f.printf("%-10s%10s%11.2f%20.11f%21.6f%7.3f", p.psr.c_str(), p.date.c_str(), p.utc,
                  p.tmid, p.dm, p.doppler);

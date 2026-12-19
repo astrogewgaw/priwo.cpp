@@ -92,7 +92,7 @@ namespace priwo {
       using priwo::detail::to_double;
       using priwo::detail::to_long;
       using priwo::detail::trim;
-      priwo::detail::File f(path, "r");
+      priwo::detail::File f(path, "rb");
       Bestprof bp;
       std::string line;
       while (f.getline(line)) {
@@ -128,7 +128,10 @@ namespace priwo {
           else if (key == "Reduced chi-sqr")
             bp.redchi = to_double(v, key);
           else if (key == "Prob(Noise)") {
-            if (std::sscanf(v.c_str(), "%lf (~%lf", &bp.chi_prob, &bp.chi_sig) != 2)
+            const char* p = v.c_str();
+            if (!priwo::detail::scan_double(p, bp.chi_prob) ||
+                !priwo::detail::scan_char(p, '(') || !priwo::detail::scan_char(p, '~') ||
+                !priwo::detail::scan_double(p, bp.chi_sig))
               f.fail("cannot parse Prob(Noise) value '" + v + "'");
           } else if (key == "Best DM")
             bp.bestdm = detail::opt_double(v, key);
@@ -158,7 +161,8 @@ namespace priwo {
         } else if (!trim(line).empty()) {
           int bin;
           double value;
-          if (std::sscanf(line.c_str(), "%d %lf", &bin, &value) != 2)
+          const char* p = line.c_str();
+          if (!priwo::detail::scan_int(p, bin) || !priwo::detail::scan_double(p, value))
             f.fail("cannot parse profile line '" + line + "'");
           bp.data.push_back(value);
         }
@@ -170,7 +174,7 @@ namespace priwo {
     inline void writebestprof(const fs::path& path, const Bestprof& bp) {
       using detail::fmt_opt;
       using detail::fmt_period;
-      priwo::detail::File f(path, "w");
+      priwo::detail::File f(path, "wb");
       f.printf("# Input file       =  %-s\n", bp.filenm.c_str());
       f.printf("# Candidate        =  %-s\n", bp.candnm.c_str());
       f.printf("# Telescope        =  %-s\n", bp.telescope.c_str());

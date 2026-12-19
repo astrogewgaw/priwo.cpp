@@ -56,17 +56,29 @@ TEST_CASE("writepolycos: round trip") {
 
 TEST_CASE("readpolycos: Fortran exponents") {
   TempFile tmp(".polycos");
-  {
-    std::FILE* f = std::fopen(tmp.path.c_str(), "w");
-    std::fputs("B0000+00  1-JAN-20   120000.00   58849.50000000000    10.0  1.000 -5.000\n"
-               "  0.0  100.0  ao   60    4   1400.000\n"
-               "  1.0D+00 -2.5D-03  3.0d+01\n"
-               "  4.0D+00\n",
-               f);
-    std::fclose(f);
-  }
+  write_bytes(tmp.path,
+              "B0000+00  1-JAN-20   120000.00   58849.50000000000    10.0  1.000 -5.000\n"
+              "  0.0  100.0  ao   60    4   1400.000\n"
+              "  1.0D+00 -2.5D-03  3.0d+01\n"
+              "  4.0D+00\n");
   const auto polycos = readpolycos(tmp.path);
   REQUIRE(polycos.size() == 1);
   CHECK(polycos[0].site == "ao");
   CHECK(polycos[0].coeffs == std::vector<double>{1.0, -2.5e-3, 30.0, 4.0});
+}
+
+TEST_CASE("readpolycos: CRLF line endings") {
+  std::string text = read_bytes(datafile("test.polycos")), crlf;
+  for (char c : text) {
+    if (c == '\n') crlf += '\r';
+    crlf += c;
+  }
+  TempFile tmp(".polycos");
+  write_bytes(tmp.path, crlf);
+  const auto a = readpolycos(datafile("test.polycos"));
+  const auto b = readpolycos(tmp.path);
+  REQUIRE(b.size() == a.size());
+  CHECK(b[0].psr == a[0].psr);
+  CHECK(b[0].binphase == a[0].binphase);
+  CHECK(b.back().coeffs == a.back().coeffs);
 }

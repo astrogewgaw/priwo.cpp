@@ -95,7 +95,10 @@ namespace priwo {
 
       inline Sexagesimal str2radec(const priwo::detail::File& f, const std::string& s) {
         Sexagesimal a;
-        if (std::sscanf(s.c_str(), "%d:%d:%lf", &a.hd, &a.m, &a.s) != 3)
+        const char* p = s.c_str();
+        if (!priwo::detail::scan_int(p, a.hd) || !priwo::detail::scan_char(p, ':') ||
+            !priwo::detail::scan_int(p, a.m) || !priwo::detail::scan_char(p, ':') ||
+            !priwo::detail::scan_double(p, a.s))
           f.fail("cannot parse '" + s + "' as RA or Dec");
         if (!s.empty() && s[0] == '-' && a.hd == 0) {
           a.m = -a.m;
@@ -134,7 +137,7 @@ namespace priwo {
     inline Inf readinf(const fs::path& path) {
       using priwo::detail::to_double;
       using priwo::detail::to_long;
-      priwo::detail::File f(path, "r");
+      priwo::detail::File f(path, "rb");
       Inf inf;
 
       inf.name = detail::getval(f, "name");
@@ -204,7 +207,7 @@ namespace priwo {
 
     /// Write a PRESTO .inf file (in the layout PRESTO's writeinf uses).
     inline void writeinf(const fs::path& path, const Inf& inf) {
-      priwo::detail::File f(path, "w");
+      priwo::detail::File f(path, "wb");
       f.printf(" Data file name without suffix          =  %s\n", inf.name.c_str());
       f.printf(" Telescope used                         =  %s\n", inf.telescope.c_str());
       if (!inf.is_fake()) {

@@ -368,3 +368,19 @@ TEST_CASE("readfil: truncated") {
   write_bytes(tmp.path, bytes.substr(0, bytes.size() - 1));
   CHECK_THROWS_WITH_AS(readfil(tmp.path), doctest::Contains("truncated"), priwo::Error);
 }
+
+TEST_CASE("non-ASCII file names") {
+  const auto fil = readfil(datafile("test.fil"));
+  const fs::path dir = fs::temp_directory_path() / utf8_path("priwo_tëst_пульсар");
+  fs::create_directories(dir);
+  const fs::path path = dir / utf8_path("наблюдение.fil");
+  writefil(path, fil);
+  CHECK(readfil(path).data == fil.data);
+  try {
+    readfil(dir / utf8_path("нет.fil"));
+    FAIL("expected priwo::Error");
+  } catch (const priwo::Error& e) {
+    CHECK(std::string(e.what()).find("нет.fil") != std::string::npos);
+  }
+  fs::remove_all(dir);
+}

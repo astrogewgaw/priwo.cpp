@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <complex>
 #include <priwo/presto/bestprof.h>
 #include <priwo/presto/dat.h>
 #include <priwo/presto/fft.h>
 #include <priwo/presto/inf.h>
 #include <priwo/presto/pfd.h>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -196,6 +198,17 @@ TEST_CASE("readinf: errors") {
   CHECK_THROWS_AS(readinf(datafile("test.bestprof")), priwo::Error);
 }
 
+TEST_CASE("readinf: CRLF line endings") {
+  std::string crlf;
+  for (char c : read_bytes(datafile("test.inf"))) {
+    if (c == '\n') crlf += '\r';
+    crlf += c;
+  }
+  TempFile tmp(".inf");
+  write_bytes(tmp.path, crlf);
+  check_same(readinf(tmp.path), readinf(datafile("test.inf")));
+}
+
 TEST_CASE("readdat/writedat") {
   const Dat dat = readdat(datafile("test.dat"));
   CHECK(dat.inf.name == "GBT_J1807-0847");
@@ -382,12 +395,7 @@ TEST_CASE("readpfd: byte-swapped and positionless files") {
   pfd.rastr = "01:02:03.0000";
   pfd.decstr = "-04:05:06.0000";
   writepfd(tmp.path, pfd);
-  std::vector<unsigned char> bytes(fs::file_size(tmp.path));
-  {
-    std::FILE* f = std::fopen(tmp.path.c_str(), "rb");
-    REQUIRE(std::fread(bytes.data(), 1, bytes.size(), f) == bytes.size());
-    std::fclose(f);
-  }
+  std::string bytes = read_bytes(tmp.path);
   std::size_t o = 0;
   auto swap = [&](std::size_t n) {
     std::reverse(bytes.begin() + static_cast<long>(o), bytes.begin() + static_cast<long>(o + n));
@@ -407,11 +415,7 @@ TEST_CASE("readpfd: byte-swapped and positionless files") {
     for (int j = 0; j < 3; ++j) swap(8);
   }
   while (o < bytes.size()) swap(8);          // orbit and arrays
-  {
-    std::FILE* f = std::fopen(tmp.path.c_str(), "wb");
-    std::fwrite(bytes.data(), 1, bytes.size(), f);
-    std::fclose(f);
-  }
+  write_bytes(tmp.path, bytes);
   back = readpfd(tmp.path);
   CHECK(back.npart == 3);
   CHECK(back.rastr == pfd.rastr);

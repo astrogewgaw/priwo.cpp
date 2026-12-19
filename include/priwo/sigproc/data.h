@@ -63,7 +63,7 @@ namespace priwo {
         if ((nbytes * 8) % (row * static_cast<std::size_t>(nbits)) != 0)
           f.fail("data is truncated: " + std::to_string(nbytes) +
                  " bytes is not a whole number of samples");
-        f.seek(static_cast<long>(hdr.hdrlen));
+        f.seek(static_cast<std::int64_t>(hdr.hdrlen));
 
         switch (nbits) {
           case 1:

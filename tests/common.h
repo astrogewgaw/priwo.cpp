@@ -47,3 +47,13 @@ inline void write_bytes(const fs::path& path, const std::string& bytes) {
   std::ofstream f(path, std::ios::binary | std::ios::trunc);
   f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
+
+/// A path from a UTF-8 string, under both C++17 and C++20 (where u8path is
+/// deprecated in favour of char8_t strings).
+inline fs::path utf8_path(const std::string& s) {
+#if defined(__cpp_char8_t)
+  return fs::path(std::u8string(s.begin(), s.end()));
+#else
+  return fs::u8path(s);
+#endif
+}
