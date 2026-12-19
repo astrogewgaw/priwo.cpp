@@ -39,6 +39,16 @@ namespace priwo {
                                 ") does not fill whole bytes at nbits = " + std::to_string(nbits));
       }
 
+      /// Convert every element with an explicit static_cast (the vector range
+      /// constructor converts implicitly, which compilers warn about).
+      template <typename T, typename Raw>
+      std::vector<T> convert(const std::vector<Raw>& in) {
+        std::vector<T> out(in.size());
+        std::transform(in.begin(), in.end(), out.begin(),
+                       [](Raw v) { return static_cast<T>(v); });
+        return out;
+      }
+
       template <typename Raw, typename T>
       std::vector<T> read_as(priwo::detail::File& f, std::size_t nbytes) {
         std::vector<Raw> raw;
@@ -47,7 +57,7 @@ namespace priwo {
         if constexpr (std::is_same_v<Raw, T>)
           return raw;
         else
-          return std::vector<T>(raw.begin(), raw.end());
+          return convert<T>(raw);
       }
 
       /// Read every sample after the header, converting to T. `row` is the
@@ -74,7 +84,7 @@ namespace priwo {
             if constexpr (std::is_same_v<T, std::uint8_t>)
               return unpacked;
             else
-              return std::vector<T>(unpacked.begin(), unpacked.end());
+              return convert<T>(unpacked);
           }
           case 8:
             return is_signed ? read_as<std::int8_t, T>(f, nbytes)

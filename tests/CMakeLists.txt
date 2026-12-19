@@ -8,7 +8,12 @@ CPMAddPackage(
 file(GLOB PRIWO_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.cc)
 add_executable(priwo_tests main.cc ${PRIWO_TEST_SOURCES})
 target_link_libraries(priwo_tests PRIVATE priwo::priwo doctest::doctest)
-target_compile_definitions(priwo_tests PRIVATE PRIWO_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+# DOCTEST_CONFIG_USE_STD_HEADERS: include the standard headers rather than
+# forward-declaring std types, which recent MSVC rejects (C5285).
+target_compile_definitions(
+  priwo_tests PRIVATE PRIWO_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data"
+                      DOCTEST_CONFIG_USE_STD_HEADERS
+)
 set_target_properties(priwo_tests PROPERTIES CXX_EXTENSIONS NO)
 # The tests contain UTF-8 string literals (non-ASCII names and paths).
 target_compile_options(priwo_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
