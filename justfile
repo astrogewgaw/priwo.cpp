@@ -1,51 +1,31 @@
-pkg  := "priwo"
-
-alias d := docs
-alias c := clean
 alias b := build
-alias i := install
-alias u := uninstall
+alias t := test
+alias c := clean
 
 # List available commands.
 default:
   @just --choose
 
+# Configure and build the library and its tests.
+@build:
+  cmake -S . -B build -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror"
+  cmake --build build -j`nproc`
+
+# Build and run the tests.
+@test: build
+  ctest --test-dir build --output-on-failure
+
+# Build and run the tests with AddressSanitizer and UBSan.
+@sanitize:
+  cmake -S . -B build-asan -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer"
+  cmake --build build-asan -j`nproc`
+  ctest --test-dir build-asan --output-on-failure
+
+# Install the headers and CMake package files under PREFIX.
+@install prefix="/usr/local": build
+  cmake --install build --prefix {{prefix}}
+
 # Clean up.
 @clean:
-    echo "Cleaning..."
-    rm -rf tmp
-    rm -rf dist
-    rm -rf .eggs
-    rm -rf .cache
-    rm -rf .coverage
-    rm -rf .mypy_cache
-    rm -rf docs/build/*
-    rm -rf .pytest_cache
-    fd -I -e pyc -x rm -rf
-    fd -I __pycache__ -x rm -rf
-
-# Build
-@build:
-  echo "Building..."
-  rm -rf build
-  mkdir -p build
-  cd build && cmake .. && make -j`nproc`
-  cd ..
-
-# Install.
-@install: && clean
-    echo "Installing..."
-    pip install --no-build-isolation -Ceditable.rebuild=true -ve .
-
-# Uninstall.
-@uninstall: && clean
-    echo "Uninstalling {{pkg}}..."
-    pip uninstall {{pkg}}
-    rm -rf build
-    rm -rf python/{{pkg}}.egg-info
-    rm -rf python/{{pkg}}/_version.py
-
-# Build docs.
-@docs:
-    echo "Building docs for {{pkg}}..."
-    sphinx-reload docs
+  echo "Cleaning..."
+  rm -rf build build-asan .cache
