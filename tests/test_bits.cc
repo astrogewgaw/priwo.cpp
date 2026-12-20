@@ -1,7 +1,7 @@
 #include <doctest/doctest.h>
+#include <priwo/bits.h>
 
 #include <cstdint>
-#include <priwo/bits.h>
 #include <vector>
 
 using priwo::BitOrder;

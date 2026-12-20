@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace priwo {
@@ -20,8 +21,8 @@ namespace priwo {
 
   /// Unpack 1, 2 or 4-bit samples stored in `n` bytes at `in` into
   /// `n * 8 / nbits` bytes at `out`, one sample per byte.
-  inline void unpack(const std::uint8_t* in, std::uint8_t* out, std::size_t n,
-                     std::size_t nbits, BitOrder order = BitOrder::little) {
+  inline void unpack(const std::uint8_t* in, std::uint8_t* out, std::size_t n, std::size_t nbits,
+                     BitOrder order = BitOrder::little) {
     detail::check_nbits(nbits);
     const std::size_t per = 8 / nbits;
     const std::uint8_t mask = static_cast<std::uint8_t>((1u << nbits) - 1u);
@@ -35,14 +36,18 @@ namespace priwo {
   }
 
   /// Pack `n` one-per-byte samples at `in` into `n * nbits / 8` bytes at `out`.
-  /// `n` must be a multiple of `8 / nbits`; sample values are masked to nbits.
-  inline void pack(const std::uint8_t* in, std::uint8_t* out, std::size_t n,
-                   std::size_t nbits, BitOrder order = BitOrder::little) {
+  /// `n` must be a multiple of `8 / nbits`, and every value must fit in nbits.
+  inline void pack(const std::uint8_t* in, std::uint8_t* out, std::size_t n, std::size_t nbits,
+                   BitOrder order = BitOrder::little) {
     detail::check_nbits(nbits);
     const std::size_t per = 8 / nbits;
     if (n % per != 0)
       throw std::invalid_argument("number of samples is not a multiple of 8 / nbits");
     const std::uint8_t mask = static_cast<std::uint8_t>((1u << nbits) - 1u);
+    for (std::size_t i = 0; i < n; ++i)
+      if (in[i] > mask)
+        throw std::invalid_argument("value " + std::to_string(in[i]) + " does not fit in "
+                                    + std::to_string(nbits) + " bits");
     for (std::size_t i = 0; i < n / per; ++i) {
       std::uint8_t byte = 0;
       for (std::size_t j = 0; j < per; ++j) {
@@ -53,8 +58,7 @@ namespace priwo {
     }
   }
 
-  inline std::vector<std::uint8_t> unpack(const std::vector<std::uint8_t>& in,
-                                          std::size_t nbits,
+  inline std::vector<std::uint8_t> unpack(const std::vector<std::uint8_t>& in, std::size_t nbits,
                                           BitOrder order = BitOrder::little) {
     detail::check_nbits(nbits);
     std::vector<std::uint8_t> out(in.size() * 8 / nbits);
@@ -62,8 +66,7 @@ namespace priwo {
     return out;
   }
 
-  inline std::vector<std::uint8_t> pack(const std::vector<std::uint8_t>& in,
-                                        std::size_t nbits,
+  inline std::vector<std::uint8_t> pack(const std::vector<std::uint8_t>& in, std::size_t nbits,
                                         BitOrder order = BitOrder::little) {
     detail::check_nbits(nbits);
     std::vector<std::uint8_t> out(in.size() * nbits / 8);

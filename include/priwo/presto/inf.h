@@ -1,266 +1,275 @@
 #pragma once
 
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "priwo/detail/io.h"
+#include "priwo/detail/text.h"
 
 namespace priwo {
   namespace presto {
 
-    /// A sexagesimal angle: hours or degrees, minutes, seconds. For a
-    /// negative angle with zero degrees (e.g. -00:00:01), the minutes and
-    /// seconds carry the sign, as in PRESTO.
-    struct Sexagesimal {
-      int hd = 0;
-      int m = 0;
-      double s = 0.0;
-      bool operator==(const Sexagesimal& o) const { return hd == o.hd && m == o.m && s == o.s; }
-    };
-
     /// The telescope name PRESTO uses for artificial data; such .inf files
-    /// skip the observation fields.
+    /// skip the observation fields and the EM band section.
     inline constexpr const char* fake_telescope = "None (Artificial Data Set)";
 
-    /// A PRESTO .inf metadata file. Which of the band-specific fields are
-    /// meaningful depends on `band`: Radio, X-ray/Gamma, or IR/Optical/UV.
+    /// A PRESTO .inf metadata file, as read and written by PRESTO's
+    /// src/ioinf.c. Which of the band-specific fields are meaningful depends
+    /// on `band`: Radio, X-ray/Gamma, or anything else (IR, Optical, UV).
+    /// Writing a file that PRESTO wrote reproduces it byte for byte.
     struct Inf {
       std::string name;       ///< Data file name without suffix
       std::string telescope;  ///< Telescope used
-
       // Not present for artificial data (telescope == fake_telescope).
       std::string instrument;  ///< Instrument used
       std::string object;      ///< Object being observed
-      Sexagesimal ra;          ///< J2000 right ascension
-      Sexagesimal dec;         ///< J2000 declination
+      std::string ra;          ///< J2000 right ascension, hh:mm:ss.ssss
+      std::string dec;         ///< J2000 declination, dd:mm:ss.ssss
       std::string observer;    ///< Data observed by
-      int mjd_i = 0;           ///< Epoch of observation (MJD), integer part
+      std::int64_t mjd_i = 0;  ///< Epoch of observation (MJD), integer part
       double mjd_f = 0.0;      ///< Epoch of observation (MJD), fractional part
       bool bary = false;       ///< Barycentred?
 
-      double N = 0.0;   ///< Number of bins in the time series
-      double dt = 0.0;  ///< Width of each time series bin (s)
+      std::uint64_t N = 0;  ///< Number of bins in the time series
+      double dt = 0.0;      ///< Width of each time series bin (s)
+      /// On/off bin pairs, if the data have breaks; empty otherwise.
+      std::vector<std::pair<std::uint64_t, std::uint64_t>> onoff;
 
-      /// Bin-number pairs where the observation is "on". Without breaks in
-      /// the data there is a single pair {0, N - 1}.
-      std::vector<std::pair<double, double>> onoff;
-
-      std::string band;  ///< Radio, IR, Optical, UV, X-ray or Gamma
-
+      std::string band;  ///< Radio, IR, Optical, UV, X-ray or Gamma; empty if artificial
       double fov = 0.0;  ///< Beam diameter / field-of-view diameter (arcsec)
-
       // Radio
-      double dm = 0.0;        ///< Dispersion measure (pc cm^-3)
-      double freq = 0.0;      ///< Central frequency of the lowest channel (MHz)
-      double freqband = 0.0;  ///< Total bandwidth (MHz)
-      int num_chan = 0;       ///< Number of channels
-      double chan_wid = 0.0;  ///< Channel bandwidth (MHz)
-
+      double dm = 0.0;            ///< Dispersion measure (pc cm^-3)
+      double freq = 0.0;          ///< Central frequency of the lowest channel (MHz)
+      double freqband = 0.0;      ///< Total bandwidth (MHz)
+      std::int64_t num_chan = 0;  ///< Number of channels
+      double chan_wid = 0.0;      ///< Channel bandwidth (MHz)
       // X-ray, Gamma
       double energy = 0.0;      ///< Central energy (keV)
       double energyband = 0.0;  ///< Energy bandpass (keV)
-
       // IR, Optical, UV
       std::string filt;       ///< Photometric filter
       double wavelen = 0.0;   ///< Central wavelength (nm)
       double waveband = 0.0;  ///< Bandpass (nm)
 
       std::string analyzer;  ///< Data analyzed by
-      std::string notes;     ///< Additional notes: lines stripped, blank lines dropped
+      /// Notes, verbatim: lines after the first keep their indentation.
+      std::string notes;
+
+      /// Write the pre-2014 labels "(1=yes, 0=no)" and "(Mhz)". Set when
+      /// reading a file that uses them.
+      bool legacy_labels = false;
+      /// Lines end in "\r\n". Set when reading a file that uses them.
+      bool crlf = false;
 
       bool is_fake() const { return telescope == fake_telescope; }
-      bool has_breaks() const { return onoff.size() > 1; }
+      bool has_breaks() const { return !onoff.empty(); }
+      Mjd mjd() const { return Mjd::make(mjd_i, mjd_f); }
     };
 
     namespace detail {
+      inline constexpr const char* notes_label = "Any additional notes:";
 
-      /// Read the value of the next "key = value" line.
-      inline std::string getval(priwo::detail::File& f, const char* key) {
-        std::string line;
-        if (!f.getline(line)) f.fail(std::string("reached EOF while looking for '") + key + "'");
-        if (priwo::detail::trim(line).empty())
-          f.fail(std::string("found blank line while looking for '") + key + "'");
-        std::size_t eq;
-        if (line.size() > 40 && line[40] == '=')
-          eq = 40;
-        else if ((eq = line.rfind('=')) == std::string::npos)
-          f.fail(std::string("no '=' separating key and value for '") + key + "'");
-        std::string val = priwo::detail::trim(line.substr(eq + 1));
-        return val.empty() ? "Unknown" : val;
+      inline std::string modern_label(const std::string& label, bool& legacy) {
+        std::string m = label;
+        auto replace = [&](const std::string& from, const std::string& to) {
+          const auto at = m.find(from);
+          if (at != std::string::npos) {
+            m.replace(at, from.size(), to);
+            legacy = true;
+          }
+        };
+        replace("(1=yes, 0=no)", "(1 yes, 0 no)");
+        replace("(Mhz)", "(MHz)");
+        return m;
       }
 
-      inline Sexagesimal str2radec(const priwo::detail::File& f, const std::string& s) {
-        Sexagesimal a;
-        const char* p = s.c_str();
-        if (!priwo::detail::scan_int(p, a.hd) || !priwo::detail::scan_char(p, ':') ||
-            !priwo::detail::scan_int(p, a.m) || !priwo::detail::scan_char(p, ':') ||
-            !priwo::detail::scan_double(p, a.s))
-          f.fail("cannot parse '" + s + "' as RA or Dec");
-        if (!s.empty() && s[0] == '-' && a.hd == 0) {
-          a.m = -a.m;
-          a.s = -a.s;
+      inline double number(const fs::path& path, const std::string& value,
+                           const std::string& label) {
+        const auto v = priwo::detail::parse_double(value);
+        if (!v) throw Error(path, "'" + value + "' is not a number (" + label + ")");
+        return *v;
+      }
+
+      inline std::int64_t integer(const fs::path& path, const std::string& value,
+                                  const std::string& label) {
+        const auto v = priwo::detail::parse_int(value);
+        if (!v) throw Error(path, "'" + value + "' is not an integer (" + label + ")");
+        return *v;
+      }
+
+      inline Inf parse_inf(const fs::path& path, const std::string& raw) {
+        Inf inf;
+        inf.crlf = raw.find("\r\n") != std::string::npos;
+        const std::string text = inf.crlf ? priwo::detail::from_crlf(raw) : raw;
+        const auto notes_at = text.find(std::string(" ") + notes_label);
+        if (notes_at == std::string::npos)
+          throw Error(path, std::string("no '") + notes_label + "' line");
+        bool seen_mjd = false;
+        std::string band;
+        std::vector<std::pair<std::string, std::string>> rest;  // Band fields.
+        priwo::detail::LineStyle style;
+        for (const auto& line : priwo::detail::split_lines(text.substr(0, notes_at), style)) {
+          if (priwo::detail::trim(line).empty()) continue;
+          std::size_t at = 40;
+          if (line.size() <= 40 || line[40] != '=') {
+            at = line.rfind('=');
+            if (at == std::string::npos) throw Error(path, "no '=' in line '" + line + "'");
+          }
+          const std::string label
+              = modern_label(priwo::detail::trim(line.substr(0, at)), inf.legacy_labels);
+          std::string value = priwo::detail::trim(line.substr(at + 1));
+          if (value.empty()) value = "Unknown";
+          if (label == "Data file name without suffix") {
+            inf.name = value;
+          } else if (label == "Telescope used") {
+            inf.telescope = value;
+          } else if (label == "Instrument used") {
+            inf.instrument = value;
+          } else if (label == "Object being observed") {
+            inf.object = value;
+          } else if (label == "J2000 Right Ascension (hh:mm:ss.ssss)") {
+            inf.ra = value;
+          } else if (label == "J2000 Declination     (dd:mm:ss.ssss)") {
+            inf.dec = value;
+          } else if (label == "Data observed by") {
+            inf.observer = value;
+          } else if (label == "Epoch of observation (MJD)") {
+            const auto dot = value.find('.');
+            if (dot == std::string::npos) throw Error(path, "cannot parse MJD '" + value + "'");
+            inf.mjd_i = integer(path, value.substr(0, dot), label);
+            inf.mjd_f = number(path, "0." + value.substr(dot + 1), label);
+            seen_mjd = true;
+          } else if (label == "Barycentered?           (1 yes, 0 no)") {
+            inf.bary = integer(path, value, label) != 0;
+          } else if (label == "Number of bins in the time series") {
+            inf.N = static_cast<std::uint64_t>(number(path, value, label));
+          } else if (label == "Width of each time series bin (sec)") {
+            inf.dt = number(path, value, label);
+          } else if (label == "Any breaks in the data? (1 yes, 0 no)") {
+            // Follows from the on/off pairs.
+          } else if (label.rfind("On/Off bin pair", 0) == 0) {
+            const auto comma = value.find(',');
+            if (comma == std::string::npos)
+              throw Error(path, "cannot parse on/off pair '" + value + "'");
+            inf.onoff.emplace_back(
+                static_cast<std::uint64_t>(number(path, value.substr(0, comma), label)),
+                static_cast<std::uint64_t>(number(path, value.substr(comma + 1), label)));
+          } else if (label == "Type of observation (EM band)") {
+            band = value;
+          } else if (label == "Data analyzed by") {
+            inf.analyzer = value;
+          } else {
+            rest.emplace_back(label, value);
+          }
         }
-        return a;
+        if (!inf.is_fake() && !seen_mjd) throw Error(path, "no epoch (MJD)");
+        auto take = [&](const std::string& label) {
+          for (auto it = rest.begin(); it != rest.end(); ++it) {
+            if (it->first == label) {
+              std::string value = it->second;
+              rest.erase(it);
+              return value;
+            }
+          }
+          throw Error(path, "missing '" + label + "'");
+        };
+        inf.band = band;
+        if (band == "Radio") {
+          inf.fov = number(path, take("Beam diameter (arcsec)"), "fov");
+          inf.dm = number(path, take("Dispersion measure (cm-3 pc)"), "dm");
+          inf.freq = number(path, take("Central freq of low channel (MHz)"), "freq");
+          inf.freqband = number(path, take("Total bandwidth (MHz)"), "freqband");
+          inf.num_chan = integer(path, take("Number of channels"), "num_chan");
+          inf.chan_wid = number(path, take("Channel bandwidth (MHz)"), "chan_wid");
+        } else if (band == "X-ray" || band == "Gamma") {
+          inf.fov = number(path, take("Field-of-view diameter (arcsec)"), "fov");
+          inf.energy = number(path, take("Central energy (kev)"), "energy");
+          inf.energyband = number(path, take("Energy bandpass (kev)"), "energyband");
+        } else if (!band.empty()) {
+          inf.filt = take("Photometric filter used");
+          inf.fov = number(path, take("Field-of-view diameter (arcsec)"), "fov");
+          inf.wavelen = number(path, take("Central wavelength (nm)"), "wavelen");
+          inf.waveband = number(path, take("Bandpass (nm)"), "waveband");
+        }
+        if (!rest.empty()) throw Error(path, "unknown label '" + rest.front().first + "'");
+        // PRESTO writes "    %s\n\n" after the notes label.
+        std::string notes = text.substr(notes_at);
+        const auto newline = notes.find('\n');
+        notes = newline == std::string::npos ? std::string() : notes.substr(newline + 1);
+        if (notes.rfind("    ", 0) == 0) notes.erase(0, 4);
+        if (notes.size() >= 2 && notes.compare(notes.size() - 2, 2, "\n\n") == 0)
+          notes.erase(notes.size() - 2);
+        inf.notes = notes;
+        return inf;
       }
 
-      inline std::string radec2str(const Sexagesimal& a) {
-        const bool neg = a.hd == 0 && (a.m < 0 || a.s < 0.0);
-        return std::string(neg ? "-" : "") +
-               priwo::detail::format("%.2d:%.2d:%07.4f", a.hd, std::abs(a.m), std::fabs(a.s));
+      inline std::string format_inf(const fs::path& path, const Inf& inf) {
+        using priwo::detail::format;
+        std::string s;
+        auto line = [&](const std::string& label, const std::string& value) {
+          s += format(" %-39s=  ", label.c_str()) + value + "\n";
+        };
+        const std::string yn = inf.legacy_labels ? "(1=yes, 0=no)" : "(1 yes, 0 no)";
+        const std::string mhz = inf.legacy_labels ? "Mhz" : "MHz";
+        line("Data file name without suffix", inf.name);
+        line("Telescope used", inf.telescope);
+        if (!inf.is_fake()) {
+          line("Instrument used", inf.instrument);
+          line("Object being observed", inf.object);
+          line("J2000 Right Ascension (hh:mm:ss.ssss)", inf.ra);
+          line("J2000 Declination     (dd:mm:ss.ssss)", inf.dec);
+          line("Data observed by", inf.observer);
+          // PRESTO prints mjd_f with "%.15f" and keeps the digits after the point.
+          const std::string f = format("%.15f", inf.mjd_f);
+          line("Epoch of observation (MJD)", std::to_string(inf.mjd_i) + f.substr(f.find('.')));
+          line("Barycentered?           " + yn, inf.bary ? "1" : "0");
+        }
+        line("Number of bins in the time series",
+             format("%-11llu", static_cast<unsigned long long>(inf.N)));
+        line("Width of each time series bin (sec)", format("%.15g", inf.dt));
+        line("Any breaks in the data? " + yn, inf.onoff.empty() ? "0" : "1");
+        for (std::size_t i = 0; i < inf.onoff.size(); ++i)
+          line(format("On/Off bin pair #%3zu", i + 1),
+               format("%-11llu, %-11llu", static_cast<unsigned long long>(inf.onoff[i].first),
+                      static_cast<unsigned long long>(inf.onoff[i].second)));
+        if (!inf.is_fake()) {
+          if (inf.band.empty()) throw Error(path, "missing band");
+          line("Type of observation (EM band)", inf.band);
+          if (inf.band == "Radio") {
+            line("Beam diameter (arcsec)", format("%.0f", inf.fov));
+            line("Dispersion measure (cm-3 pc)", format("%.12g", inf.dm));
+            line("Central freq of low channel (" + mhz + ")", format("%.12g", inf.freq));
+            line("Total bandwidth (" + mhz + ")", format("%.12g", inf.freqband));
+            line("Number of channels", std::to_string(inf.num_chan));
+            line("Channel bandwidth (" + mhz + ")", format("%.12g", inf.chan_wid));
+          } else if (inf.band == "X-ray" || inf.band == "Gamma") {
+            line("Field-of-view diameter (arcsec)", format("%.2f", inf.fov));
+            line("Central energy (kev)", format("%.1f", inf.energy));
+            line("Energy bandpass (kev)", format("%.1f", inf.energyband));
+          } else {
+            line("Photometric filter used", inf.filt);
+            line("Field-of-view diameter (arcsec)", format("%.2f", inf.fov));
+            line("Central wavelength (nm)", format("%.1f", inf.wavelen));
+            line("Bandpass (nm)", format("%.1f", inf.waveband));
+          }
+        }
+        line("Data analyzed by", inf.analyzer);
+        s += std::string(" ") + notes_label + "\n    " + inf.notes + "\n\n";
+        return inf.crlf ? priwo::detail::to_crlf(s) : s;
       }
-
-      inline std::pair<double, double> str2onoff(const priwo::detail::File& f,
-                                                 const std::string& s) {
-        const char* p = s.c_str();
-        char* end = nullptr;
-        const double on = std::strtod(p, &end);
-        if (end == p) f.fail("cannot parse on/off pair '" + s + "'");
-        p = end;
-        while (*p == ' ' || *p == ',' || *p == '\t') ++p;
-        const double off = std::strtod(p, &end);
-        if (end == p) f.fail("cannot parse on/off pair '" + s + "'");
-        return {on, off};
-      }
-
-      inline bool is_radio(const std::string& band) { return band == "Radio"; }
-      inline bool is_high_energy(const std::string& band) {
-        return band == "X-ray" || band == "Gamma";
-      }
-
     }  // namespace detail
 
     /// Read a PRESTO .inf file.
     inline Inf readinf(const fs::path& path) {
-      using priwo::detail::to_double;
-      using priwo::detail::to_long;
-      priwo::detail::File f(path, "rb");
-      Inf inf;
-
-      inf.name = detail::getval(f, "name");
-      inf.telescope = detail::getval(f, "telescope");
-
-      if (!inf.is_fake()) {
-        inf.instrument = detail::getval(f, "instrument");
-        inf.object = detail::getval(f, "object");
-        inf.ra = detail::str2radec(f, detail::getval(f, "RA"));
-        inf.dec = detail::str2radec(f, detail::getval(f, "Dec"));
-        inf.observer = detail::getval(f, "observer");
-        const std::string mjd = detail::getval(f, "MJD");
-        const auto dot = mjd.find('.');
-        inf.mjd_i = static_cast<int>(to_long(mjd.substr(0, dot), "MJD"));
-        inf.mjd_f = dot == std::string::npos ? 0.0 : to_double("0" + mjd.substr(dot), "MJD");
-        inf.bary = to_long(detail::getval(f, "bary"), "bary") != 0;
-      } else {
-        inf.object = "fake pulsar";
-      }
-
-      inf.N = to_double(detail::getval(f, "N"), "N");
-      inf.dt = to_double(detail::getval(f, "dt"), "dt");
-      const bool breaks = to_long(detail::getval(f, "breaks"), "breaks") != 0;
-      if (breaks) {
-        do {
-          inf.onoff.push_back(detail::str2onoff(f, detail::getval(f, "on/off pair")));
-        } while (inf.onoff.back().second < inf.N - 1);
-      } else {
-        inf.onoff.emplace_back(0.0, inf.N - 1);
-      }
-
-      if (!inf.is_fake()) {
-        inf.band = detail::getval(f, "band");
-        if (detail::is_radio(inf.band)) {
-          inf.fov = to_double(detail::getval(f, "fov"), "fov");
-          inf.dm = to_double(detail::getval(f, "dm"), "dm");
-          inf.freq = to_double(detail::getval(f, "freq"), "freq");
-          inf.freqband = to_double(detail::getval(f, "freqband"), "freqband");
-          inf.num_chan = static_cast<int>(to_long(detail::getval(f, "num_chan"), "num_chan"));
-          inf.chan_wid = to_double(detail::getval(f, "chan_wid"), "chan_wid");
-        } else if (detail::is_high_energy(inf.band)) {
-          inf.fov = to_double(detail::getval(f, "fov"), "fov");
-          inf.energy = to_double(detail::getval(f, "energy"), "energy");
-          inf.energyband = to_double(detail::getval(f, "energyband"), "energyband");
-        } else {
-          inf.filt = detail::getval(f, "filt");
-          inf.fov = to_double(detail::getval(f, "fov"), "fov");
-          inf.wavelen = to_double(detail::getval(f, "wavelen"), "wavelen");
-          inf.waveband = to_double(detail::getval(f, "waveband"), "waveband");
-        }
-      }
-      inf.analyzer = detail::getval(f, "analyzer");
-
-      // "Any additional notes:" followed by free text up to EOF. Each line
-      // is stripped and blank lines are dropped.
-      std::string line, notes;
-      f.getline(line);
-      while (f.getline(line)) {
-        line = priwo::detail::trim(line);
-        if (line.empty()) continue;
-        if (!notes.empty()) notes += '\n';
-        notes += line;
-      }
-      inf.notes = notes;
-      return inf;
+      return detail::parse_inf(path, priwo::detail::read_file(path));
     }
 
-    /// Write a PRESTO .inf file (in the layout PRESTO's writeinf uses).
+    /// Write a PRESTO .inf file, as PRESTO's writeinf does. The file is
+    /// written atomically.
     inline void writeinf(const fs::path& path, const Inf& inf) {
-      priwo::detail::File f(path, "wb");
-      f.printf(" Data file name without suffix          =  %s\n", inf.name.c_str());
-      f.printf(" Telescope used                         =  %s\n", inf.telescope.c_str());
-      if (!inf.is_fake()) {
-        f.printf(" Instrument used                        =  %s\n", inf.instrument.c_str());
-        f.printf(" Object being observed                  =  %s\n", inf.object.c_str());
-        f.printf(" J2000 Right Ascension (hh:mm:ss.ssss)  =  %s\n",
-                 detail::radec2str(inf.ra).c_str());
-        f.printf(" J2000 Declination     (dd:mm:ss.ssss)  =  %s\n",
-                 detail::radec2str(inf.dec).c_str());
-        f.printf(" Data observed by                       =  %s\n", inf.observer.c_str());
-        std::string frac = priwo::detail::format("%.15f", inf.mjd_f);
-        frac = frac.substr(frac.find('.') + 1);
-        f.printf(" Epoch of observation (MJD)             =  %d.%s\n", inf.mjd_i, frac.c_str());
-        f.printf(" Barycentered?           (1 yes, 0 no)  =  %d\n", inf.bary ? 1 : 0);
-      }
-      f.printf(" Number of bins in the time series      =  %-11.0f\n", inf.N);
-      f.printf(" Width of each time series bin (sec)    =  %.15g\n", inf.dt);
-      f.printf(" Any breaks in the data? (1 yes, 0 no)  =  %d\n", inf.has_breaks() ? 1 : 0);
-      if (inf.has_breaks()) {
-        for (std::size_t i = 0; i < inf.onoff.size(); ++i)
-          f.printf(" On/Off bin pair #%3zu                   =  %-11.0f, %-11.0f\n", i + 1,
-                   inf.onoff[i].first, inf.onoff[i].second);
-      }
-      if (!inf.is_fake()) {
-        f.printf(" Type of observation (EM band)          =  %s\n", inf.band.c_str());
-        if (detail::is_radio(inf.band)) {
-          f.printf(" Beam diameter (arcsec)                 =  %.0f\n", inf.fov);
-          f.printf(" Dispersion measure (cm-3 pc)           =  %.12g\n", inf.dm);
-          f.printf(" Central freq of low channel (MHz)      =  %.12g\n", inf.freq);
-          f.printf(" Total bandwidth (MHz)                  =  %.12g\n", inf.freqband);
-          f.printf(" Number of channels                     =  %d\n", inf.num_chan);
-          f.printf(" Channel bandwidth (MHz)                =  %.12g\n", inf.chan_wid);
-        } else if (detail::is_high_energy(inf.band)) {
-          f.printf(" Field-of-view diameter (arcsec)        =  %.2f\n", inf.fov);
-          f.printf(" Central energy (kev)                   =  %.1f\n", inf.energy);
-          f.printf(" Energy bandpass (kev)                  =  %.1f\n", inf.energyband);
-        } else {
-          f.printf(" Photometric filter used                =  %s\n", inf.filt.c_str());
-          f.printf(" Field-of-view diameter (arcsec)        =  %.2f\n", inf.fov);
-          f.printf(" Central wavelength (nm)                =  %.1f\n", inf.wavelen);
-          f.printf(" Bandpass (nm)                          =  %.1f\n", inf.waveband);
-        }
-      }
-      f.printf(" Data analyzed by                       =  %s\n", inf.analyzer.c_str());
-      f.printf(" Any additional notes:\n");
-      std::size_t start = 0;
-      while (true) {
-        const auto end = inf.notes.find('\n', start);
-        f.printf("    %s\n", inf.notes.substr(start, end - start).c_str());
-        if (end == std::string::npos) break;
-        start = end + 1;
-      }
-      f.printf("\n");
+      priwo::detail::write_file(path, detail::format_inf(path, inf));
     }
 
   }  // namespace presto

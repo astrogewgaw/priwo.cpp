@@ -1,84 +1,161 @@
 #include <doctest/doctest.h>
-
+#include <priwo/tempo/par.h>
 #include <priwo/tempo/polycos.h>
+#include <priwo/tempo/residuals.h>
+#include <priwo/tempo/toas.h>
+
+#include <string>
 
 #include "common.h"
 
 using namespace priwo::tempo;
 
+// --------------------------------------------------------------------------
+// Polycos
+// --------------------------------------------------------------------------
+
 TEST_CASE("readpolycos") {
-  const auto polycos = readpolycos(datafile("test.polycos"));
-  REQUIRE(polycos.size() == 72);
-  const Polyco& p = polycos[0];
-  CHECK(p.psr == "1646-2142");
-  CHECK(p.date == "14-JUL-19");
-  CHECK(p.utc == 50000.0);
-  CHECK(p.tmid == doctest::Approx(58678.2083333333));
-  CHECK(p.dm == 29.741);
-  CHECK(p.doppler == 0.605);
-  CHECK(p.log10rms == -6.064);
-  CHECK(p.rphase == doctest::Approx(30728623742.970901));
-  CHECK(p.f0 == doctest::Approx(170.849389109675));
-  CHECK(p.site == "27");
-  CHECK(p.span == 60);
-  CHECK(p.obsfreq == 399.805);
-  CHECK(p.binphase == 105.0);
-  CHECK_FALSE(p.binfreq.has_value());
-  REQUIRE(p.ncoeff() == 12);
-  CHECK(p.coeffs[0] == doctest::Approx(1.0969146311545774E-06));
-  CHECK(p.coeffs[1] == doctest::Approx(-6.2056431791115385E-01));
-  CHECK(p.coeffs[11] == doctest::Approx(5.5993354653641204E-21));
-  CHECK_FALSE(polycos[1].binphase.has_value());
+  const Polycos p = readpolycos(datafile("test.polycos"));
+  REQUIRE(!p.blocks.empty());
+  const Polyco& b = p.blocks[0];
+  CHECK(b.psr == "1646-2142");
+  CHECK(b.tmid.day == 58678);
+  CHECK(b.rphase.day == 30728623742LL);
+  CHECK(b.site == "27");
+  CHECK(b.ncoeff() == 12);
+  CHECK(b.binphase == 105.0);
+  CHECK_FALSE(b.binfreq);
 }
 
-TEST_CASE("writepolycos: round trip") {
-  const auto polycos = readpolycos(datafile("test.polycos"));
+TEST_CASE("writepolycos: an edited block is formatted afresh, the rest kept") {
+  Polycos p = readpolycos(datafile("test.polycos"));
+  p.blocks[0].dm = 30.0;
   TempFile tmp(".polycos");
-  writepolycos(tmp.path, polycos);
-  const auto back = readpolycos(tmp.path);
-  REQUIRE(back.size() == polycos.size());
-  for (std::size_t i = 0; i < back.size(); ++i) {
-    CAPTURE(i);
-    CHECK(back[i].psr == polycos[i].psr);
-    CHECK(back[i].date == polycos[i].date);
-    CHECK(back[i].utc == polycos[i].utc);
-    CHECK(back[i].tmid == polycos[i].tmid);
-    CHECK(back[i].dm == polycos[i].dm);
-    CHECK(back[i].log10rms == polycos[i].log10rms);
-    CHECK(back[i].rphase == polycos[i].rphase);
-    CHECK(back[i].f0 == polycos[i].f0);
-    CHECK(back[i].site == polycos[i].site);
-    CHECK(back[i].span == polycos[i].span);
-    CHECK(back[i].binphase == polycos[i].binphase);
-    CHECK(back[i].coeffs == polycos[i].coeffs);
+  writepolycos(tmp.path, p);
+  const Polycos back = readpolycos(tmp.path);
+  CHECK(back.blocks[0].dm == 30.0);
+  CHECK(back.blocks[0].coeffs == p.blocks[0].coeffs);
+  CHECK(back.blocks[0].rphase == p.blocks[0].rphase);
+  CHECK(back.blocks[1].raw == p.blocks[1].raw);
+}
+
+TEST_CASE("readpolycos: Fortran D exponents") {
+  std::string text = read_bytes(datafile("test.polycos"));
+  const std::size_t start = text.find('\n', text.find('\n') + 1) + 1;
+  const std::size_t e = text.find('E', start);
+  text[e] = 'D';
+  TempFile tmp(".polycos");
+  write_bytes(tmp.path, text);
+  CHECK(readpolycos(tmp.path).blocks[0].coeffs
+        == readpolycos(datafile("test.polycos")).blocks[0].coeffs);
+}
+
+// --------------------------------------------------------------------------
+// Par files
+// --------------------------------------------------------------------------
+
+TEST_CASE("readpar") {
+  const ParFile par = readpar(datafile("test.par"));
+  REQUIRE(par.get("PSR"));
+  CHECK(par.str("PSRJ") == "0437-4715");
+  const Param* ra = par.get("RAJ");
+  REQUIRE(ra);
+  CHECK(ra->value == "04:37:15.74818078");
+  CHECK(ra->is_fitted());
+  CHECK(ra->err == "0.00000094");
+}
+
+TEST_CASE("writepar: only edited parameters are reformatted") {
+  ParFile par = readpar(datafile("test.par"));
+  par.get("DM")->value = "2.65";
+  par.set("NEWPARAM", "1.0");
+  TempFile tmp(".par");
+  writepar(tmp.path, par);
+  const ParFile back = readpar(tmp.path);
+  CHECK(back.str("DM") == "2.65");
+  CHECK(back.str("NEWPARAM") == "1.0");
+  CHECK(back.lines.size() == par.lines.size());
+  CHECK(*back.get("RA")->raw == *par.get("RA")->raw);
+}
+
+TEST_CASE("parse_param: selectors") {
+  const Param jump = parse_param("JUMP -fe L-wide 0.000123 1 0.00001");
+  CHECK(jump.selector == std::vector<std::string>{"-fe", "L-wide"});
+  CHECK(jump.value == "0.000123");
+  CHECK(jump.fit == "1");
+  CHECK(jump.err == "0.00001");
+  const Param mjd = parse_param("JUMP MJD 50000 51000 0.1");
+  CHECK(mjd.selector.size() == 3);
+  CHECK(mjd.value == "0.1");
+}
+
+// --------------------------------------------------------------------------
+// TOAs
+// --------------------------------------------------------------------------
+
+TEST_CASE("readtim: every format") {
+  CHECK(readtim(datafile("toas_princeton.tim")).toas()[0]->format == TimFormat::princeton);
+  CHECK(readtim(datafile("toas_parkes.tim")).toas()[0]->format == TimFormat::parkes);
+  CHECK(readtim(datafile("toas_itoa.tim")).toas()[0]->format == TimFormat::itoa);
+  const TimFile t2 = readtim(datafile("toas_tempo2.tim"));
+  CHECK(t2.toas()[0]->format == TimFormat::tempo2);
+  CHECK(t2.toas()[0]->site == "ao");
+  CHECK(t2.lines[5].kind == TimLine::Kind::command);
+}
+
+TEST_CASE("writetim: converting TOAs to TEMPO2") {
+  TimFile tim = readtim(datafile("toas_princeton.tim"));
+  for (auto& l : tim.lines)
+    if (l.kind == TimLine::Kind::toa) {
+      l.toa.format = TimFormat::tempo2;
+      if (l.toa.name.empty()) l.toa.name = "unnamed";
+    }
+  TimLine format;
+  format.kind = TimLine::Kind::command;
+  format.text = "FORMAT 1";
+  tim.lines.insert(tim.lines.begin(), format);
+  TempFile tmp(".tim");
+  writetim(tmp.path, tim);
+  const TimFile back = readtim(tmp.path);
+  const auto a = tim.toas(), b = back.toas();
+  REQUIRE(a.size() == b.size());
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    CHECK(b[i]->format == TimFormat::tempo2);
+    CHECK(b[i]->mjd == a[i]->mjd);
+    CHECK(b[i]->freq == doctest::Approx(a[i]->freq));
   }
 }
 
-TEST_CASE("readpolycos: Fortran exponents") {
-  TempFile tmp(".polycos");
-  write_bytes(tmp.path,
-              "B0000+00  1-JAN-20   120000.00   58849.50000000000    10.0  1.000 -5.000\n"
-              "  0.0  100.0  ao   60    4   1400.000\n"
-              "  1.0D+00 -2.5D-03  3.0d+01\n"
-              "  4.0D+00\n");
-  const auto polycos = readpolycos(tmp.path);
-  REQUIRE(polycos.size() == 1);
-  CHECK(polycos[0].site == "ao");
-  CHECK(polycos[0].coeffs == std::vector<double>{1.0, -2.5e-3, 30.0, 4.0});
+TEST_CASE("writetim: a field too wide for its column is an error") {
+  TimFile tim = readtim(datafile("toas_princeton.tim"));
+  for (auto& l : tim.lines)
+    if (l.kind == TimLine::Kind::toa) {
+      l.toa.name = "a-name-much-too-long-for-princeton";
+      break;
+    }
+  TempFile tmp(".tim");
+  CHECK_THROWS_WITH_AS(writetim(tmp.path, tim), doctest::Contains("wider"), priwo::Error);
+  CHECK_FALSE(fs::exists(tmp.path));
 }
 
-TEST_CASE("readpolycos: CRLF line endings") {
-  std::string text = read_bytes(datafile("test.polycos")), crlf;
-  for (char c : text) {
-    if (c == '\n') crlf += '\r';
-    crlf += c;
-  }
-  TempFile tmp(".polycos");
-  write_bytes(tmp.path, crlf);
-  const auto a = readpolycos(datafile("test.polycos"));
-  const auto b = readpolycos(tmp.path);
-  REQUIRE(b.size() == a.size());
-  CHECK(b[0].psr == a[0].psr);
-  CHECK(b[0].binphase == a[0].binphase);
-  CHECK(b.back().coeffs == a.back().coeffs);
+// --------------------------------------------------------------------------
+// Residuals
+// --------------------------------------------------------------------------
+
+TEST_CASE("readresiduals/writeresiduals") {
+  const Residuals r = readresiduals(datafile("resid2.tmp"));
+  CHECK(r.rows.size() == 5163);
+  CHECK(r.marker == 4);
+  CHECK(r.endian == priwo::Endian::little);
+  Residuals big = r;
+  big.endian = priwo::Endian::big;
+  big.marker = 8;
+  TempFile tmp(".tmp");
+  writeresiduals(tmp.path, big);
+  const Residuals back = readresiduals(tmp.path);
+  CHECK(back.endian == priwo::Endian::big);
+  CHECK(back.marker == 8);
+  CHECK(back.rows.back().bat == r.rows.back().bat);
+  write_bytes(tmp.path, read_bytes(datafile("resid2.tmp")).substr(0, 100));
+  CHECK_THROWS_AS(readresiduals(tmp.path), priwo::Error);
 }

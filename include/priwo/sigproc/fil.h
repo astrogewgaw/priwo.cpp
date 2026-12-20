@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "priwo/detail/io.h"
@@ -13,8 +14,7 @@ namespace priwo {
     /// SIGPROC filterbank data. `data` is kept in file order: time-major,
     /// i.e. all channels of sample 0, then all channels of sample 1, and so
     /// on (nsamples x nifs x nchans).
-    template <typename T = float>
-    struct Filterbank {
+    template <typename T = float> struct Filterbank {
       Header hdr;
       std::vector<T> data;
 
@@ -37,8 +37,7 @@ namespace priwo {
     /// Read a SIGPROC filterbank file, unpacking 1/2/4-bit data and
     /// converting every sample to T. Throws if the data does not hold a whole
     /// number of time samples.
-    template <typename T = float>
-    Filterbank<T> readfil(const fs::path& path) {
+    template <typename T = float> Filterbank<T> readfil(const fs::path& path) {
       priwo::detail::File f(path, "rb");
       Filterbank<T> fil;
       fil.hdr = detail::readhdr(f);
@@ -48,22 +47,22 @@ namespace priwo {
     }
 
     /// Write a SIGPROC filterbank file from time-major data. Samples are
-    /// encoded according to hdr.nbits (and hdr.signedints for 8/16 bits).
+    /// encoded according to hdr.nbits (and hdr.signedints for 8/16 bits) in
+    /// hdr.endian byte order; a value that does not fit throws. The file is
+    /// written atomically: on any error, nothing is left at `path`.
     template <typename T>
     void writefil(const fs::path& path, const Header& hdr, const std::vector<T>& data) {
       if (!hdr.nchans || *hdr.nchans < 1) throw Error(path, "SIGPROC header has no valid nchans");
-      const std::size_t row =
-          static_cast<std::size_t>(*hdr.nchans) * static_cast<std::size_t>(hdr.nifs.value_or(1));
+      const std::size_t row
+          = static_cast<std::size_t>(*hdr.nchans) * static_cast<std::size_t>(hdr.nifs.value_or(1));
       if (data.size() % row != 0) throw Error(path, "data size is not a multiple of nchans * nifs");
       detail::check_samples(path, hdr, data.size());
-      detail::check_order(path, hdr);
-      priwo::detail::File f(path, "wb");
-      detail::writehdr(f, hdr);
-      detail::write_samples(f, hdr, data.data(), data.size());
+      std::string bytes = detail::header_bytes(path, hdr);
+      bytes += detail::sample_bytes(path, hdr, data.data(), data.size());
+      priwo::detail::write_file(path, bytes);
     }
 
-    template <typename T>
-    void writefil(const fs::path& path, const Filterbank<T>& fil) {
+    template <typename T> void writefil(const fs::path& path, const Filterbank<T>& fil) {
       writefil(path, fil.hdr, fil.data);
     }
 

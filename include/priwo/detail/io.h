@@ -14,6 +14,7 @@
 #include <string>
 #include <system_error>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -47,7 +48,7 @@ namespace priwo {
 
   /// Exception thrown by every priwo reader and writer.
   class Error : public std::runtime_error {
-   public:
+  public:
     using std::runtime_error::runtime_error;
     Error(const fs::path& path, const std::string& what)
         : std::runtime_error(detail::path_string(path) + ": " + what) {}
@@ -78,7 +79,7 @@ namespace priwo {
     /// RAII wrapper around a C stdio stream that remembers its path, so that
     /// every error message can name the offending file.
     class File {
-     public:
+    public:
       /// Open `path` for reading ("rb") or writing ("wb").
       File(const fs::path& path, const char* mode) : path_(path) {
         errno = 0;
@@ -103,29 +104,25 @@ namespace priwo {
         if (std::fwrite(src, 1, n, get()) != n) fail("write error");
       }
 
-      template <typename T>
-      T read() {
+      template <typename T> T read() {
         static_assert(std::is_trivially_copyable_v<T>);
         T value;
         read_bytes(&value, sizeof(T));
         return value;
       }
 
-      template <typename T>
-      void read_n(std::vector<T>& out, std::size_t n) {
+      template <typename T> void read_n(std::vector<T>& out, std::size_t n) {
         static_assert(std::is_trivially_copyable_v<T>);
         out.resize(n);
         read_bytes(out.data(), n * sizeof(T));
       }
 
-      template <typename T>
-      void write(const T& value) {
+      template <typename T> void write(const T& value) {
         static_assert(std::is_trivially_copyable_v<T>);
         write_bytes(&value, sizeof(T));
       }
 
-      template <typename T>
-      void write_n(const T* data, std::size_t n) {
+      template <typename T> void write_n(const T* data, std::size_t n) {
         static_assert(std::is_trivially_copyable_v<T>);
         write_bytes(data, n * sizeof(T));
       }
@@ -174,7 +171,7 @@ namespace priwo {
         if (rc < 0) fail("write error");
       }
 
-     private:
+    private:
       fs::path path_;
       struct Closer {
         void operator()(FILE* f) const noexcept { std::fclose(f); }
@@ -191,8 +188,7 @@ namespace priwo {
     }
 
     /// Reverse the byte order of a trivially copyable value.
-    template <typename T>
-    T byteswap(T value) {
+    template <typename T> T byteswap(T value) {
       static_assert(std::is_trivially_copyable_v<T>);
       unsigned char bytes[sizeof(T)];
       std::memcpy(bytes, &value, sizeof(T));
@@ -262,13 +258,130 @@ namespace priwo {
     }
 
     /// snprintf into a std::string.
-    template <typename... Args>
-    std::string format(const char* fmt, Args... args) {
+    template <typename... Args> std::string format(const char* fmt, Args... args) {
       int n = std::snprintf(nullptr, 0, fmt, args...);
       std::string out(static_cast<std::size_t>(n), '\0');
       std::snprintf(out.data(), out.size() + 1, fmt, args...);
       return out;
     }
+
+    /// The whole contents of a file.
+    inline std::string read_file(const fs::path& path) {
+      File f(path, "rb");
+      std::string out;
+      char buffer[65536];
+      std::size_t n;
+      while ((n = std::fread(buffer, 1, sizeof(buffer), f.get())) > 0) out.append(buffer, n);
+      if (std::ferror(f.get())) f.fail("read error");
+      return out;
+    }
+
+    /// Write `bytes` to `path` atomically: to a temporary file next to it,
+    /// renamed over `path` once complete. If anything fails, the temporary
+    /// file is removed and `path` is left as it was.
+    inline void write_file(const fs::path& path, const std::string& bytes) {
+      fs::path tmp = path;
+      tmp += ".priwo-tmp";
+      try {
+        {
+          File f(tmp, "wb");
+          f.write_bytes(bytes.data(), bytes.size());
+          if (std::fflush(f.get()) != 0) f.fail("write error");
+        }
+        std::error_code ec;
+        fs::rename(tmp, path, ec);
+        if (ec) throw Error(path, "cannot replace file: " + ec.message());
+      } catch (...) {
+        std::error_code ignored;
+        fs::remove(tmp, ignored);
+        throw;
+      }
+    }
+
+  }  // namespace detail
+
+  /// The byte order of a binary file.
+  enum class Endian { little, big };
+
+  namespace detail {
+
+    inline Endian native_endian() {
+      const std::uint16_t one = 1;
+      unsigned char first;
+      std::memcpy(&first, &one, 1);
+      return first == 1 ? Endian::little : Endian::big;
+    }
+
+    /// Convert a value between native order and `e` (its own inverse).
+    template <typename T> T to_endian(T value, Endian e) {
+      return e == native_endian() ? value : byteswap(value);
+    }
+
+    /// Reads values of a given byte order from bytes in memory.
+    class ByteReader {
+    public:
+      ByteReader(const std::string& bytes, Endian e, std::string what)
+          : bytes_(bytes), e_(e), what_(std::move(what)) {}
+
+      /// The next `n` bytes; throws if there are fewer.
+      const char* take(std::size_t n) {
+        if (n > bytes_.size() - pos_) throw Error("unexpected end of " + what_);
+        const char* p = bytes_.data() + pos_;
+        pos_ += n;
+        return p;
+      }
+
+      template <typename T> T get() {
+        static_assert(std::is_trivially_copyable_v<T>);
+        T v;
+        std::memcpy(&v, take(sizeof(T)), sizeof(T));
+        return to_endian(v, e_);
+      }
+
+      template <typename T> std::vector<T> get_n(std::size_t n) {
+        if (n > (bytes_.size() - pos_) / sizeof(T)) throw Error("unexpected end of " + what_);
+        std::vector<T> out(n);
+        for (auto& v : out) v = get<T>();
+        return out;
+      }
+
+      std::size_t position() const noexcept { return pos_; }
+      std::size_t remaining() const noexcept { return bytes_.size() - pos_; }
+      Endian endian() const noexcept { return e_; }
+
+    private:
+      const std::string& bytes_;
+      Endian e_;
+      std::string what_;
+      std::size_t pos_ = 0;
+    };
+
+    /// Builds bytes of a given byte order in memory.
+    class ByteWriter {
+    public:
+      explicit ByteWriter(Endian e) : e_(e) {}
+
+      template <typename T> void put(T value) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        value = to_endian(value, e_);
+        char b[sizeof(T)];
+        std::memcpy(b, &value, sizeof(T));
+        buf.append(b, sizeof(T));
+      }
+
+      void bytes(const void* data, std::size_t n) { buf.append(static_cast<const char*>(data), n); }
+
+      /// A string preceded by its int32 length.
+      void lpstr(const std::string& s) {
+        put(static_cast<std::int32_t>(s.size()));
+        buf += s;
+      }
+
+      std::string buf;
+
+    private:
+      Endian e_;
+    };
 
   }  // namespace detail
 }  // namespace priwo

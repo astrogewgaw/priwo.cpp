@@ -1,10 +1,10 @@
 #include <doctest/doctest.h>
-
-#include <array>
-#include <cstdint>
 #include <priwo/sigproc/fil.h>
 #include <priwo/sigproc/hdr.h>
 #include <priwo/sigproc/tim.h>
+
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -39,16 +39,16 @@ TEST_CASE("readhdr/writehdr: byte-exact round trip") {
     const Header h = readhdr(datafile(name));
     TempFile tmp(".hdr");
     writehdr(tmp.path, h);
-    CHECK(read_bytes(tmp.path) == read_bytes(datafile(name)).substr(0, h.hdrlen));
+    CHECK(read_bytes(tmp.path) == read_bytes(datafile(name)).substr(0, h.size));
     const Header g = readhdr(tmp.path);
-    CHECK(g.hdrlen == h.hdrlen);
+    CHECK(g.size == h.size);
     CHECK(g.order == h.order);
   }
 }
 
 TEST_CASE("readhdr: test_2bit.fil") {
   const Header h = readhdr(datafile("test_2bit.fil"));
-  CHECK(h.hdrlen == 351);
+  CHECK(h.size == 351);
   CHECK(h.nchans == 832);
   CHECK(h.nbits == 2);
   CHECK(h.rawdatafile == "unknown");
@@ -69,10 +69,11 @@ TEST_CASE("readhdr: test_2bit.fil") {
   CHECK(h.tsamp == 0.000512);
   CHECK(h.nifs == 1);
   CHECK_FALSE(h.signedints.has_value());
-  CHECK(h.order == std::vector<std::string>{
-                       "rawdatafile", "source_name", "machine_id", "telescope_id", "src_raj",
-                       "src_dej", "az_start", "za_start", "data_type", "fch1", "foff", "nchans",
-                       "nbeams", "ibeam", "nbits", "tstart", "tsamp", "nifs"});
+  CHECK(h.order
+        == std::vector<std::string>{"rawdatafile", "source_name", "machine_id", "telescope_id",
+                                    "src_raj", "src_dej", "az_start", "za_start", "data_type",
+                                    "fch1", "foff", "nchans", "nbeams", "ibeam", "nbits", "tstart",
+                                    "tsamp", "nifs"});
 }
 
 TEST_CASE("readhdr: test.fil") {
@@ -91,7 +92,7 @@ TEST_CASE("readhdr: test.fil") {
   CHECK(*h.tsamp == doctest::Approx(0.00126646875));
   CHECK(h.barycentric == 0);
   CHECK(h.pulsarcentric == 0);
-  CHECK(h.hdrlen == 389);
+  CHECK(h.size == 389);
 }
 
 TEST_CASE("readhdr: test.tim") {
@@ -105,7 +106,7 @@ TEST_CASE("readhdr: test.tim") {
   CHECK(h.nchans == 1);
   CHECK(h.nbits == 32);
   CHECK(h.tsamp == 0.00016384);
-  CHECK(h.hdrlen == 318);
+  CHECK(h.size == 318);
 }
 
 TEST_CASE("writehdr: fields without an order are written in table order") {
@@ -133,23 +134,19 @@ TEST_CASE("writehdr: unknown keyword in order is rejected") {
 TEST_CASE("readhdr: errors") {
   TempFile tmp(".fil");
 
-  SUBCASE("missing file") {
-    CHECK_THROWS_AS(readhdr(tmp.path), priwo::Error);
-  }
+  SUBCASE("missing file") { CHECK_THROWS_AS(readhdr(tmp.path), priwo::Error); }
   SUBCASE("not a header") {
     write_bytes(tmp.path, std::string(64, '\0'));
     CHECK_THROWS_AS(readhdr(tmp.path), priwo::Error);
   }
-  SUBCASE("not a header (text)") {
-    CHECK_THROWS_AS(readhdr(datafile("test.inf")), priwo::Error);
-  }
+  SUBCASE("not a header (text)") { CHECK_THROWS_AS(readhdr(datafile("test.inf")), priwo::Error); }
   SUBCASE("truncated") {
     write_bytes(tmp.path, read_bytes(datafile("test.fil")).substr(0, 100));
     CHECK_THROWS_WITH_AS(readhdr(tmp.path), doctest::Contains("end of file"), priwo::Error);
   }
   SUBCASE("unknown keyword") {
-    write_bytes(tmp.path, sigproc_string("HEADER_START") + sigproc_string("bogus") +
-                              sigproc_string("HEADER_END"));
+    write_bytes(tmp.path, sigproc_string("HEADER_START") + sigproc_string("bogus")
+                              + sigproc_string("HEADER_END"));
     CHECK_THROWS_WITH_AS(readhdr(tmp.path), doctest::Contains("bogus"), priwo::Error);
   }
 }
@@ -323,16 +320,49 @@ TEST_CASE("writefil: 16 and 32 bit") {
   }
 }
 
-TEST_CASE("writefil: saturates out-of-range values") {
+TEST_CASE("writefil: out-of-range values are rejected, not saturated") {
   Header h;
   h.nchans = 2;
   h.nbits = 8;
   TempFile tmp(".fil");
-  writefil(tmp.path, h, std::vector<float>{-5.0f, 300.0f, 1.4f, 1.6f});
-  CHECK(readfil(tmp.path).data == std::vector<float>{0.0f, 255.0f, 1.0f, 2.0f});
+  CHECK_THROWS_WITH_AS(writefil(tmp.path, h, std::vector<float>{-5.0f, 1.0f, 2.0f, 3.0f}),
+                       doctest::Contains("does not fit"), priwo::Error);
+  CHECK_THROWS_AS(writefil(tmp.path, h, std::vector<float>{300.0f, 1.0f, 2.0f, 3.0f}),
+                  priwo::Error);
+  CHECK_THROWS_AS(writefil(tmp.path, h, std::vector<float>{1.5f, 1.0f, 2.0f, 3.0f}), priwo::Error);
   h.nbits = 2;
-  writefil(tmp.path, h, std::vector<std::uint8_t>{0, 7, 3, 1});
-  CHECK(readfil<std::uint8_t>(tmp.path).data == std::vector<std::uint8_t>{0, 3, 3, 1});
+  CHECK_THROWS_AS(writefil(tmp.path, h, std::vector<std::uint8_t>{0, 7, 3, 1}), priwo::Error);
+  CHECK_FALSE(fs::exists(tmp.path));
+}
+
+TEST_CASE("writefil: 64-bit samples and big-endian files") {
+  Header h;
+  h.nchans = 2;
+  h.nbits = 64;
+  const std::vector<double> data{0.1, -2.5, 1e300, 3.0};
+  TempFile tmp(".fil");
+  for (auto e : {priwo::Endian::little, priwo::Endian::big}) {
+    h.endian = e;
+    writefil(tmp.path, h, data);
+    const auto back = readfil<double>(tmp.path);
+    CHECK(back.hdr.endian == e);
+    CHECK(back.data == data);
+  }
+}
+
+TEST_CASE("readhdr/writehdr: frequency table") {
+  Header h;
+  h.nchans = 3;
+  h.nbits = 8;
+  h.frequency_table = std::vector<double>{1400.0, 1399.5, 1399.0};
+  h.npuls = 1234567890123LL;
+  TempFile tmp(".hdr");
+  writehdr(tmp.path, h);
+  const Header g = readhdr(tmp.path);
+  CHECK(g.frequency_table == h.frequency_table);
+  CHECK(g.npuls == h.npuls);
+  writehdr(tmp.path, g);
+  CHECK(readhdr(tmp.path).order == g.order);
 }
 
 TEST_CASE("writefil: rejected input leaves no file behind") {

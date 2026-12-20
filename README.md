@@ -34,7 +34,13 @@ the following data formats:
 - [**`SIGPROC`**][sigproc] filterbank (`*.fil`) files,
 - [**`SIGPROC`**][sigproc] time series (`*.tim`) files,
 - [**`PRESTO`**][presto] best pulse profile (`*.bestprof`) files,
-- [**`TEMPO`**][tempo] polynomial ephemerides (`*.polycos`) files.
+- [**`TEMPO`**][tempo] polynomial ephemerides (`*.polycos`) files,
+- [**`TEMPO`**][tempo]/[**`TEMPO2`**][tempo2] parameter (`*.par`) files,
+- [**`TEMPO`**][tempo]/[**`TEMPO2`**][tempo2] times of arrival (`*.tim`), in
+  the Princeton, Parkes, ITOA and `TEMPO2` formats,
+- [**`TEMPO`**][tempo] binary residuals (`resid2.tmp`),
+- [**`GMRT`**][gmrt] raw data and headers (`*.hdr`, `*.ahdr`; reading only),
+- **`SPOTLIGHT`** beam headers (reading only).
 
 Like `priwo`, its API is deliberately _low-level_. Each function handles a
 single file format and takes or returns a plain struct. This allows users to
@@ -43,9 +49,14 @@ dependency, `priwo.cpp` has none: it is a handful of headers that use only the
 C++17 standard library. This makes it an ideal choice to drop into your
 projects, without worrying about [**dependency hell**][dependency_hell].
 
-`priwo.cpp` is tested with [**`doctest`**][doctest] against the test data of
-`priwo`. Every writer is checked to reproduce the files it reads, byte for
-byte where the format allows it. If you find a bug, or would like to suggest
+`priwo.cpp` implements the same formats, the same way, as
+[**`priwo`**][priwo] (Python) and its Rust port, except `PSRFITS`, which only
+the Rust port reads. Every file is written back exactly as it was read, byte
+for byte: comments, blank lines, line endings, the digits of every value and
+even padding bytes are kept, and only values you change are reformatted. The
+three share their test data, which lives in `priwo`'s `tests/data`, along with
+the values every implementation must read from each file. `priwo.cpp` is
+tested against them with [**`doctest`**][doctest]. If you find a bug, or would like to suggest
 support for any data format(s) I have missed, feel free to open an
 [issue][issues].
 
@@ -65,20 +76,33 @@ them.
 | `PRESTO` folded data         | `priwo/presto/pfd.h`      | `readpfd`      | `writepfd`      |
 | `PRESTO` best pulse profile  | `priwo/presto/bestprof.h` | `readbestprof` | `writebestprof` |
 | `TEMPO` polynomial ephemeris | `priwo/tempo/polycos.h`   | `readpolycos`  | `writepolycos`  |
+| `TEMPO` parameter files      | `priwo/tempo/par.h`       | `readpar`      | `writepar`      |
+| `TEMPO` times of arrival     | `priwo/tempo/toas.h`      | `readtim`      | `writetim`      |
+| `TEMPO` binary residuals     | `priwo/tempo/residuals.h` | `readresiduals`| `writeresiduals`|
+| `GMRT` headers               | `priwo/gmrt/hdr.h`        | `readhdr`, `readahdr` | unsupported |
+| `GMRT` raw data              | `priwo/gmrt/raw.h`        | `readraw`      | unsupported     |
+| `SPOTLIGHT` headers          | `priwo/spotlight/hdr.h`   | `readhdr`      | unsupported     |
 
 ```cpp
 #include <priwo/priwo.h>
 
 int main() {
-  // 1, 2, 4, 8, 16 and 32-bit filterbank data, unpacked and converted to
+  // 1, 2, 4, 8, 16, 32 and 64-bit filterbank data, unpacked and converted to
   // float (or to any other type: priwo::sigproc::readfil<std::uint8_t>).
   auto fil = priwo::sigproc::readfil("obs.fil");
   double fch1 = fil.hdr.fch1.value_or(0.0);  // keys absent from the file are empty
   float x = fil.at(/* sample */ 100, /* channel */ 64);
 
-  // Written back out with the encoding in hdr.nbits.
+  // Written back out with the encoding in hdr.nbits; a value that does not
+  // fit (here, outside 0-255 or not an integer) throws, and nothing is written.
   fil.hdr.nbits = 8;
   priwo::sigproc::writefil("obs_8bit.fil", fil);
+
+  // A par file, kept line by line: only the edited line is reformatted.
+  auto par = priwo::tempo::readpar("psr.par");
+  double f0 = par.number("F0").value_or(0.0);
+  par.set("DM", "10.25");
+  priwo::tempo::writepar("psr_new.par", par);
 
   // A PRESTO time series, along with its *.inf file.
   auto dat = priwo::presto::readdat("obs_DM10.00.dat");
@@ -96,10 +120,15 @@ A few things to keep in mind:
   the offending file, on any failure. This includes truncated data.
 - Filterbank data is kept in file order: all channels of sample 0, then all
   channels of sample 1, and so on.
-- `SIGPROC` headers remember the order of their keywords, so reading and
-  writing a file reproduces it exactly.
+- Writers check everything before writing, and write atomically: on any
+  error, the file at the destination is left as it was.
+- `SIGPROC` headers remember the order of their keywords and their byte
+  order, so reading and writing a file reproduces it exactly.
 - `*.pfd` profiles are laid out as `npart × nsub × proflen`, as in `PRESTO`.
-  Byte-swapped `*.pfd` files are detected and read correctly.
+  Byte-swapped `*.pfd` files, and older files without a position, are
+  detected and read correctly.
+- MJDs that need more than a double's precision (TOAs, polyco epochs) are
+  `priwo::Mjd`: an integer day and a fraction.
 
 <h2>Installing</h2>
 
@@ -127,8 +156,11 @@ target_link_libraries(myapp PRIVATE priwo::priwo)
 
 <h2>Developing</h2>
 
-The tests are built by default when `priwo.cpp` is the top-level project. With
-[**`just`**][just]:
+The tests are built by default when `priwo.cpp` is the top-level project. They
+read the shared test data from `priwo`'s `tests/data`: by default from a
+checkout of `priwo` next to this one (`../../py/priwo/tests/data`), or from
+wherever `PRIWO_TEST_DATA` points. They need [**`nlohmann/json`**][json],
+which CMake fetches for the tests only. With [**`just`**][just]:
 
 ```bash
 just test       # Configure, build, and run the tests.
@@ -140,6 +172,9 @@ just sanitize   # The same, with AddressSanitizer and UBSan.
 </div>
 
 [gitmoji]: https://gitmoji.dev
+[gmrt]: http://www.gmrt.ncra.tifr.res.in
+[tempo2]: https://bitbucket.org/psrsoft/tempo2
+[json]: https://github.com/nlohmann/json
 [just]: https://github.com/casey/just
 [tempo]: https://tempo.sourceforge.net
 [sigproc]: http://sigproc.sourceforge.net

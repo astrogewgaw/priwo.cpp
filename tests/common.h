@@ -28,8 +28,7 @@ struct TempFile {
 #include <vector>
 
 /// Bitwise equality, so that NaNs in the same places compare equal.
-template <typename T>
-bool same_bits(const std::vector<T>& a, const std::vector<T>& b) {
+template <typename T> bool same_bits(const std::vector<T>& a, const std::vector<T>& b) {
   return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0;
 }
 
