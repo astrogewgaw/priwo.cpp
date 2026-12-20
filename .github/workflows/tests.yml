@@ -41,11 +41,19 @@ jobs:
 
     env:
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+      PRIWO_TEST_DATA: ${{ github.workspace }}/priwo-py/tests/data
 
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # The test data are shared with the Python and Rust priwo.
+      - uses: actions/checkout@v4
+        with:
+          repository: astrogewgaw/priwo
+          path: priwo-py
+          sparse-checkout: tests/data
 
       - uses: actions/cache@v4
         with:
@@ -75,11 +83,19 @@ jobs:
         shell: msys2 {0}
     env:
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+      PRIWO_TEST_DATA: ${{ github.workspace }}/priwo-py/tests/data
 
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # The test data are shared with the Python and Rust priwo.
+      - uses: actions/checkout@v4
+        with:
+          repository: astrogewgaw/priwo
+          path: priwo-py
+          sparse-checkout: tests/data
 
       - uses: msys2/setup-msys2@v2
         with:

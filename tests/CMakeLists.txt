@@ -5,13 +5,38 @@ CPMAddPackage(
   OPTIONS "DOCTEST_NO_INSTALL ON"
 )
 
+# nlohmann/json, for reading the shared expected values; tests only.
+CPMAddPackage(
+  NAME nlohmann_json
+  GITHUB_REPOSITORY nlohmann/json
+  VERSION 3.11.3
+  OPTIONS "JSON_BuildTests OFF" "JSON_Install OFF"
+)
+
+# The test data are shared with the Python and Rust priwo, and live in the
+# Python priwo's tests/data. Set PRIWO_TEST_DATA (as a CMake or environment
+# variable) to point elsewhere.
+if(NOT DEFINED PRIWO_TEST_DATA)
+  if(DEFINED ENV{PRIWO_TEST_DATA})
+    # Forward slashes, so that a Windows path is not read as C escapes.
+    file(TO_CMAKE_PATH "$ENV{PRIWO_TEST_DATA}" PRIWO_TEST_DATA)
+  else()
+    get_filename_component(
+      PRIWO_TEST_DATA ${PROJECT_SOURCE_DIR}/../../py/priwo/tests/data ABSOLUTE
+    )
+  endif()
+endif()
+if(NOT EXISTS ${PRIWO_TEST_DATA}/expected)
+  message(WARNING "No shared test data at ${PRIWO_TEST_DATA}: set PRIWO_TEST_DATA.")
+endif()
+
 file(GLOB PRIWO_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/test_*.cc)
 add_executable(priwo_tests main.cc ${PRIWO_TEST_SOURCES})
-target_link_libraries(priwo_tests PRIVATE priwo::priwo doctest::doctest)
+target_link_libraries(priwo_tests PRIVATE priwo::priwo doctest::doctest nlohmann_json::nlohmann_json)
 # DOCTEST_CONFIG_USE_STD_HEADERS: include the standard headers rather than
 # forward-declaring std types, which recent MSVC rejects (C5285).
 target_compile_definitions(
-  priwo_tests PRIVATE PRIWO_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data"
+  priwo_tests PRIVATE PRIWO_TEST_DATA="${PRIWO_TEST_DATA}"
                       DOCTEST_CONFIG_USE_STD_HEADERS
 )
 set_target_properties(priwo_tests PROPERTIES CXX_EXTENSIONS NO)
