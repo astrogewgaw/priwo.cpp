@@ -14,8 +14,9 @@ namespace priwo {
 
   namespace detail {
     inline void check_nbits(std::size_t nbits) {
-      if (nbits != 1 && nbits != 2 && nbits != 4)
+      if (nbits != 1 && nbits != 2 && nbits != 4) {
         throw std::invalid_argument("nbits must be 1, 2 or 4");
+      }
     }
   }  // namespace detail
 
@@ -25,12 +26,12 @@ namespace priwo {
                      BitOrder order = BitOrder::little) {
     detail::check_nbits(nbits);
     const std::size_t per = 8 / nbits;
-    const std::uint8_t mask = static_cast<std::uint8_t>((1u << nbits) - 1u);
+    const unsigned mask = (1U << nbits) - 1U;
     for (std::size_t i = 0; i < n; ++i) {
       const std::uint8_t byte = in[i];
       for (std::size_t j = 0; j < per; ++j) {
         const std::size_t k = (order == BitOrder::little) ? j : per - 1 - j;
-        out[i * per + k] = static_cast<std::uint8_t>((byte >> (j * nbits)) & mask);
+        out[i * per + k] = static_cast<std::uint8_t>((unsigned{byte} >> (j * nbits)) & mask);
       }
     }
   }
@@ -41,18 +42,22 @@ namespace priwo {
                    BitOrder order = BitOrder::little) {
     detail::check_nbits(nbits);
     const std::size_t per = 8 / nbits;
-    if (n % per != 0)
+    if (n % per != 0) {
       throw std::invalid_argument("number of samples is not a multiple of 8 / nbits");
-    const std::uint8_t mask = static_cast<std::uint8_t>((1u << nbits) - 1u);
-    for (std::size_t i = 0; i < n; ++i)
-      if (in[i] > mask)
+    }
+    const unsigned mask = (1U << nbits) - 1U;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (in[i] > mask) {
         throw std::invalid_argument("value " + std::to_string(in[i]) + " does not fit in "
                                     + std::to_string(nbits) + " bits");
+      }
+    }
     for (std::size_t i = 0; i < n / per; ++i) {
       std::uint8_t byte = 0;
       for (std::size_t j = 0; j < per; ++j) {
         const std::size_t k = (order == BitOrder::little) ? j : per - 1 - j;
-        byte = static_cast<std::uint8_t>(byte | ((in[i * per + k] & mask) << (j * nbits)));
+        byte = static_cast<std::uint8_t>(unsigned{byte}
+                                         | ((unsigned{in[i * per + k]} & mask) << (j * nbits)));
       }
       out[i] = byte;
     }

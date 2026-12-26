@@ -13,11 +13,12 @@
 using namespace priwo::sigproc;
 
 namespace {
-  const char* const fil_files[] = {
+  const std::array<const char*, 7> fil_files = {
       "test.fil",      "test_1bit.fil",  "test_2bit.fil",  "test_4bit.fil",
       "test_8bit.fil", "test_16bit.fil", "test_32bit.fil",
   };
-  const char* const tim_files[] = {"test.tim", "test_f32.tim", "test_i8.tim", "test_ui8.tim"};
+  const std::array<const char*, 4> tim_files
+      = {"test.tim", "test_f32.tim", "test_i8.tim", "test_ui8.tim"};
 
   // A SIGPROC header string: a 4-byte length followed by the characters.
   std::string sigproc_string(const std::string& s) {
@@ -251,14 +252,15 @@ namespace {
     int nbits;
     std::array<float, 10> expected;
   };
-  const FilCase fil_cases[] = {
+  const std::array<FilCase, 6> fil_cases = {{
       {"test_1bit.fil", 1, {0, 0, 0, 0, 0, 0, 1, 1, 1, 0}},
       {"test_2bit.fil", 2, {0, 1, 0, 1, 1, 1, 2, 3, 3, 0}},
       {"test_4bit.fil", 4, {5, 7, 5, 6, 7, 7, 8, 9, 9, 6}},
       {"test_8bit.fil", 8, {85, 116, 93, 106, 120, 111, 135, 149, 152, 105}},
       {"test_16bit.fil", 16, {85, 116, 93, 106, 120, 111, 135, 149, 152, 105}},
       {"test_32bit.fil", 32, {85, 116, 93, 106, 120, 111, 135, 149, 152, 105}},
-  };
+  }};
+  ;
 }  // namespace
 
 TEST_CASE("readfil: values") {
@@ -288,11 +290,12 @@ TEST_CASE("writefil: multiple IFs") {
   two.hdr = fil.hdr;
   two.hdr.nifs = 2;
   two.data.resize(nt * 2 * nc);
-  for (std::size_t t = 0; t < nt; ++t)
+  for (std::size_t t = 0; t < nt; ++t) {
     for (std::size_t c = 0; c < nc; ++c) {
       two.at(t, c, 0) = fil.at(t, c);
       two.at(t, c, 1) = static_cast<std::uint8_t>(255 - fil.at(t, c));
     }
+  }
   TempFile tmp(".fil");
   writefil(tmp.path, two);
   const auto back = readfil<std::uint8_t>(tmp.path);
@@ -308,6 +311,7 @@ TEST_CASE("writefil: 16 and 32 bit") {
   h.nchans = 4;
   h.tsamp = 1e-3;
   std::vector<float> data;
+  data.reserve(std::size_t{4} * 8);
   for (int i = 0; i < 4 * 8; ++i) data.push_back(static_cast<float>(i * 1000));
   for (int nbits : {16, 32}) {
     CAPTURE(nbits);

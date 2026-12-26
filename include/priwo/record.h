@@ -22,8 +22,9 @@ namespace priwo {
     std::vector<std::pair<std::string, Value>> fields;
 
     const Value* get(const std::string& key) const {
-      for (const auto& [k, v] : fields)
+      for (const auto& [k, v] : fields) {
         if (k == key) return &v;
+      }
       return nullptr;
     }
 

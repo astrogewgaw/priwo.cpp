@@ -34,7 +34,7 @@ TEST_CASE("readinf: test.inf") {
   CHECK(inf.ra == "18:07:37.9999");
   CHECK(inf.dec == "-08:47:43.7463");
   CHECK(inf.mjd_i == 59313);
-  CHECK(inf.N == 131072);
+  CHECK(inf.nsamples == 131072);
   CHECK(inf.band == "Radio");
   CHECK(inf.num_chan == 256);
   CHECK(inf.onoff.empty());
@@ -94,7 +94,7 @@ TEST_CASE("readinf: errors") {
 
 TEST_CASE("readdat/writedat") {
   const Dat dat = readdat(datafile("test.dat"));
-  CHECK(dat.data.size() == dat.inf.N);
+  CHECK(dat.data.size() == dat.inf.nsamples);
   TempFile tmp(".dat");
   TempFile inf(".inf");
   const fs::path path = fs::path(inf.path).replace_extension(".dat");
@@ -111,7 +111,7 @@ TEST_CASE("readdat/writedat") {
 
 TEST_CASE("readfft: length must match the .inf file") {
   const FFT fft = readfft(datafile("test.fft"));
-  CHECK(fft.data.size() == fft.inf.N / 2);
+  CHECK(fft.data.size() == fft.inf.nsamples / 2);
   FFT bad = fft;
   bad.data.resize(10);
   TempFile inf(".inf");
@@ -141,8 +141,9 @@ TEST_CASE("readbestprof") {
 
 TEST_CASE("writebestprof: an edited entry is the only line that changes") {
   Bestprof bp = readbestprof(datafile("test.bestprof"));
-  for (auto& e : bp.header)
+  for (auto& e : bp.header) {
     if (e.key == "Telescope") e.value = "Parkes";
+  }
   TempFile tmp(".bestprof");
   writebestprof(tmp.path, bp);
   std::string expected = read_bytes(datafile("test.bestprof"));

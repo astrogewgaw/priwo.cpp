@@ -4,9 +4,11 @@
 // precision.
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -43,14 +45,14 @@ namespace priwo {
     /// Format with exactly `decimals` digits after the point, rounding the
     /// fraction and carrying into the day if needed.
     std::string format(int decimals) const {
-      char buf[64];
-      std::snprintf(buf, sizeof(buf), "%.*f", decimals, frac);
-      std::string f = buf;
+      std::array<char, 64> buf{};
+      std::snprintf(buf.data(), buf.size(), "%.*f", decimals, frac);
+      std::string f = buf.data();
       std::int64_t d = day;
       if (f[0] == '1') {
         ++d;
-        std::snprintf(buf, sizeof(buf), "%.*f", decimals, 0.0);
-        f = buf;
+        std::snprintf(buf.data(), buf.size(), "%.*f", decimals, 0.0);
+        f = buf.data();
       }
       return std::to_string(d) + f.substr(1);
     }
@@ -152,8 +154,9 @@ namespace priwo {
     inline std::optional<double> parse_double(std::string_view s) {
       std::string t = trim(std::string(s));
       if (t.empty()) return std::nullopt;
-      for (char& c : t)
+      for (char& c : t) {
         if (c == 'd' || c == 'D') c = 'e';
+      }
       char* end = nullptr;
       const double v = std::strtod(t.c_str(), &end);
       if (end != t.c_str() + t.size()) return std::nullopt;
@@ -161,19 +164,20 @@ namespace priwo {
     }
 
     /// Parse a whole (trimmed) string as a base-10 integer.
-    inline std::optional<long long> parse_int(std::string_view s) {
+    inline std::optional<std::int64_t> parse_int(std::string_view s) {
       std::string t = trim(std::string(s));
       if (t.empty()) return std::nullopt;
       char* end = nullptr;
       errno = 0;
-      const long long v = std::strtoll(t.c_str(), &end, 10);
+      const auto v = std::strtoll(t.c_str(), &end, 10);
       if (end != t.c_str() + t.size() || errno == ERANGE) return std::nullopt;
-      return v;
+      return static_cast<std::int64_t>(v);
     }
 
     inline bool all_digits(std::string_view s) {
-      for (char c : s)
+      for (char c : s) {
         if (c < '0' || c > '9') return false;
+      }
       return true;
     }
 
@@ -183,30 +187,36 @@ namespace priwo {
       if (std::isnan(v)) return "NaN";
       if (std::isinf(v)) return v < 0 ? "-inf" : "inf";
       if (v == 0.0) return std::signbit(v) ? "-0" : "0";
-      char buf[64];
-      int digits = 1;
-      for (; digits <= 17; ++digits) {
-        std::snprintf(buf, sizeof(buf), "%.*e", digits - 1, v);
-        if (std::strtod(buf, nullptr) == v) break;
+      std::array<char, 64> buf{};
+      for (int digits = 1; digits <= 17; ++digits) {
+        std::snprintf(buf.data(), buf.size(), "%.*e", digits - 1, v);
+        if (std::strtod(buf.data(), nullptr) == v) break;
       }
-      std::string e = buf;  // [-]d.ddde[+-]xx
+      std::string e = buf.data();  // [-]d.ddde[+-]xx
       const bool negative = e[0] == '-';
       if (negative) e.erase(0, 1);
       const auto at = e.find('e');
-      const int exponent = std::atoi(e.c_str() + at + 1);
+      // snprintf always writes a valid exponent, so it parses.
+      const auto exponent
+          = static_cast<std::ptrdiff_t>(std::strtol(e.c_str() + at + 1, nullptr, 10));
       std::string mantissa = e.substr(0, at);
       mantissa.erase(std::remove(mantissa.begin(), mantissa.end(), '.'), mantissa.end());
+      const auto digits = static_cast<std::ptrdiff_t>(mantissa.size());
       std::string out;
       if (exponent >= 0) {
-        if (static_cast<int>(mantissa.size()) <= exponent + 1) {
-          out = mantissa
-                + std::string(static_cast<std::size_t>(exponent + 1) - mantissa.size(), '0');
+        // The point goes after digit exponent + 1.
+        const std::ptrdiff_t point = exponent + 1;
+        if (digits <= point) {
+          out = mantissa + std::string(static_cast<std::size_t>(point - digits), '0');
         } else {
-          out = mantissa.substr(0, static_cast<std::size_t>(exponent + 1)) + "."
-                + mantissa.substr(static_cast<std::size_t>(exponent + 1));
+          out = mantissa.substr(0, static_cast<std::size_t>(point));
+          out += '.';
+          out += mantissa.substr(static_cast<std::size_t>(point));
         }
       } else {
-        out = "0." + std::string(static_cast<std::size_t>(-exponent - 1), '0') + mantissa;
+        out = "0.";
+        out += std::string(static_cast<std::size_t>(-exponent - 1), '0');
+        out += mantissa;
       }
       return negative ? "-" + out : out;
     }
@@ -239,8 +249,9 @@ namespace priwo {
     const std::string_view ip = body.substr(0, dot);
     const std::string_view fp
         = dot == std::string_view::npos ? std::string_view() : body.substr(dot + 1);
-    if ((ip.empty() && fp.empty()) || !detail::all_digits(ip) || !detail::all_digits(fp))
+    if ((ip.empty() && fp.empty()) || !detail::all_digits(ip) || !detail::all_digits(fp)) {
       return std::nullopt;
+    }
     std::int64_t day = 0;
     if (!ip.empty()) {
       const auto v = detail::parse_int(ip);

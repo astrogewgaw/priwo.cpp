@@ -1,6 +1,7 @@
 alias b := build
 alias t := test
 alias c := clean
+alias l := lint
 
 # List available commands.
 default:
@@ -14,6 +15,13 @@ default:
 # Build and run the tests.
 @test: build
   ctest --test-dir build --output-on-failure
+
+# Check style: clang-format and clang-tidy, with the same clang-tidy checks as
+# the Python priwo. clang-tidy checks every header through the tests and the
+# self-containment sources.
+@lint: build
+  clang-format --dry-run --Werror include/priwo/*.h include/priwo/*/*.h tests/*.cc tests/*.h
+  clang-tidy -p build --quiet tests/*.cc build/tests/selfcontained/*.cc
 
 # Build and run the tests with AddressSanitizer and UBSan.
 @sanitize:

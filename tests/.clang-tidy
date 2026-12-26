@@ -1,0 +1,13 @@
+---
+# The library's checks, less three that misfire on test code: doctest's
+# assertion macros expand to pre-C++17 type traits, a test file may use a
+# namespace wholesale, and an optional is often dereferenced right after a
+# REQUIRE that it holds a value, which clang-tidy cannot see.
+InheritParentConfig: true
+# Check the tests' own headers too.
+HeaderFilterRegex: '(include/priwo|tests)/.*\.h$'
+Checks: >
+  -modernize-type-traits,
+  -google-build-using-namespace,
+  -bugprone-unchecked-optional-access,
+...

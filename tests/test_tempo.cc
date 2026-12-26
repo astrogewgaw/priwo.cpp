@@ -105,11 +105,12 @@ TEST_CASE("readtim: every format") {
 
 TEST_CASE("writetim: converting TOAs to TEMPO2") {
   TimFile tim = readtim(datafile("toas_princeton.tim"));
-  for (auto& l : tim.lines)
+  for (auto& l : tim.lines) {
     if (l.kind == TimLine::Kind::toa) {
       l.toa.format = TimFormat::tempo2;
       if (l.toa.name.empty()) l.toa.name = "unnamed";
     }
+  }
   TimLine format;
   format.kind = TimLine::Kind::command;
   format.text = "FORMAT 1";
@@ -128,11 +129,12 @@ TEST_CASE("writetim: converting TOAs to TEMPO2") {
 
 TEST_CASE("writetim: a field too wide for its column is an error") {
   TimFile tim = readtim(datafile("toas_princeton.tim"));
-  for (auto& l : tim.lines)
+  for (auto& l : tim.lines) {
     if (l.kind == TimLine::Kind::toa) {
       l.toa.name = "a-name-much-too-long-for-princeton";
       break;
     }
+  }
   TempFile tmp(".tim");
   CHECK_THROWS_WITH_AS(writetim(tmp.path, tim), doctest::Contains("wider"), priwo::Error);
   CHECK_FALSE(fs::exists(tmp.path));

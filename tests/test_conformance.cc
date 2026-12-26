@@ -10,6 +10,7 @@
 #include <priwo/priwo.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <nlohmann/json.hpp>
@@ -28,10 +29,10 @@ namespace {
   constexpr std::size_t max_listed_toas = 100;
 
   template <typename T> void put_le(Sha256& h, T v) {
-    unsigned char b[sizeof(T)];
-    std::memcpy(b, &v, sizeof(T));
-    if (detail::native_endian() == Endian::big) std::reverse(b, b + sizeof(T));
-    h.update(b, sizeof(T));
+    std::array<unsigned char, sizeof(T)> b{};
+    std::memcpy(b.data(), &v, sizeof(T));
+    if (detail::native_endian() == Endian::big) std::reverse(b.begin(), b.end());
+    h.update(b.data(), b.size());
   }
 
   /// Describes samples given in file order as type T: dtype, shape, hash and
@@ -45,10 +46,11 @@ namespace {
     for (const auto& s : samples) {
       const T v = static_cast<T>(s);
       if (i++ < 4) {
-        if constexpr (std::is_floating_point_v<T>)
+        if constexpr (std::is_floating_point_v<T>) {
           first.push_back(static_cast<double>(v));
-        else
+        } else {
           first.push_back(static_cast<std::int64_t>(v));
+        }
       }
       put_le(h, v);
     }
@@ -118,12 +120,14 @@ namespace {
                const std::vector<std::size_t>& shape) {
     const int nbits = h.nbits.value_or(8);
     const bool is_signed = h.signedints.value_or(false);
-    if (nbits <= 8)
+    if (nbits <= 8) {
       return is_signed ? describe<std::int8_t>("int8", shape, data)
                        : describe<std::uint8_t>("uint8", shape, data);
-    if (nbits == 16)
+    }
+    if (nbits == 16) {
       return is_signed ? describe<std::int16_t>("int16", shape, data)
                        : describe<std::uint16_t>("uint16", shape, data);
+    }
     if (nbits == 32) return describe<float>("float32", shape, data);
     return describe<double>("float64", shape, data);
   }
@@ -142,7 +146,7 @@ namespace {
       m["mjdf"] = inf.mjd_f;
       m["barycentered"] = inf.bary;
     }
-    m["nsamples"] = inf.N;
+    m["nsamples"] = inf.nsamples;
     m["samptime"] = inf.dt;
     if (!inf.band.empty()) {
       m["emband"] = inf.band;
@@ -210,8 +214,8 @@ namespace {
         {"ra", p.rastr},
         {"dec", p.decstr},
         {"tsamp", p.dt},
-        {"startT", p.startT},
-        {"endT", p.endT},
+        {"startT", p.start_t},
+        {"endT", p.end_t},
         {"tepoch", p.tepoch},
         {"bepoch", p.bepoch},
         {"avgvoverc", p.avgvoverc},
@@ -334,7 +338,7 @@ namespace {
 
   json polycos_values(const tempo::Polycos& p) {
     json blocks = json::array();
-    for (const auto& b : p.blocks)
+    for (const auto& b : p.blocks) {
       blocks.push_back({{"psr", b.psr},
                         {"date", b.date},
                         {"utc", b.utc},
@@ -352,12 +356,13 @@ namespace {
                         {"binphz", opt(b.binphase)},
                         {"binfreq", opt(b.binfreq)},
                         {"coeffs", b.coeffs}});
+    }
     return {{"crlf", p.style.crlf}, {"final_newline", p.style.final_newline}, {"blocks", blocks}};
   }
 
   json residuals_values(const tempo::Residuals& r) {
     json first = json::object(), sums = json::object();
-    const std::pair<const char*, double tempo::Residual::*> cols[] = {
+    const std::array<std::pair<const char*, double tempo::Residual::*>, 9> cols = {{
         {"barytoas", &tempo::Residual::bat},
         {"postfitphz", &tempo::Residual::postfit},
         {"postfittime", &tempo::Residual::postfit_s},
@@ -367,7 +372,7 @@ namespace {
         {"uncertainty", &tempo::Residual::error},
         {"prefitphz", &tempo::Residual::prefit},
         {"ddm", &tempo::Residual::ddm},
-    };
+    }};
     for (const auto& [name, member] : cols) {
       const double scale = std::strcmp(name, "uncertainty") == 0 ? 1e-6 : 1.0;
       double sum = 0.0;
@@ -403,7 +408,8 @@ namespace {
     if (format == "presto.dat") {
       const auto d = presto::readdat(path);
       presto::writedat(out, d);
-      return {{"nsamples", d.inf.N}, {"data", describe<float>("float32", {d.data.size()}, d.data)}};
+      return {{"nsamples", d.inf.nsamples},
+              {"data", describe<float>("float32", {d.data.size()}, d.data)}};
     }
     if (format == "presto.fft") {
       const auto f = presto::readfft(path);
@@ -415,10 +421,11 @@ namespace {
       }
       json v = describe<float>("complex64", {f.data.size()}, flat);
       json pairs = json::array();
-      for (std::size_t i = 0; i < 8 && i < flat.size(); ++i)
+      for (std::size_t i = 0; i < 8 && i < flat.size(); ++i) {
         pairs.push_back(static_cast<double>(flat[i]));
+      }
       v["first"] = pairs;
-      return {{"nsamples", f.inf.N}, {"data", v}};
+      return {{"nsamples", f.inf.nsamples}, {"data", v}};
     }
     if (format == "presto.pfd") {
       const auto p = presto::readpfd(path);
@@ -468,10 +475,20 @@ namespace {
       std::sort(ka.begin(), ka.end());
       std::sort(kb.begin(), kb.end());
       if (ka != kb) {
-        errs.push_back(at + ": keys differ: " + json(ka).dump() + " != " + json(kb).dump());
+        std::string message = at;
+        message += ": keys differ: ";
+        message += json(ka).dump();
+        message += " != ";
+        message += json(kb).dump();
+        errs.push_back(message);
         return;
       }
-      for (const auto& k : ka) same(a[k], b[k], at + "." + k, errs);
+      for (const auto& k : ka) {
+        std::string where = at;
+        where += '.';
+        where += k;
+        same(a[k], b[k], where, errs);
+      }
       return;
     }
     if (a.is_array() && b.is_array()) {
@@ -480,8 +497,9 @@ namespace {
                        + " != " + std::to_string(b.size()));
         return;
       }
-      for (std::size_t i = 0; i < a.size(); ++i)
+      for (std::size_t i = 0; i < a.size(); ++i) {
         same(a[i], b[i], at + "[" + std::to_string(i) + "]", errs);
+      }
       return;
     }
     if (a.is_number() && b.is_number()) {
@@ -490,10 +508,17 @@ namespace {
         const double x = a.get<double>(), y = b.get<double>();
         equal = x == y || (std::isnan(x) && std::isnan(y));
       } else if (!a.is_number_float() && !b.is_number_float()) {
-        equal = (a.is_number_unsigned() ? static_cast<long double>(a.get<std::uint64_t>())
-                                        : static_cast<long double>(a.get<std::int64_t>()))
-                == (b.is_number_unsigned() ? static_cast<long double>(b.get<std::uint64_t>())
-                                           : static_cast<long double>(b.get<std::int64_t>()));
+        // Compare as integers: unsigned if either is, after ruling out a
+        // negative signed value.
+        if (a.is_number_unsigned() == b.is_number_unsigned()) {
+          equal = a.is_number_unsigned() ? a.get<std::uint64_t>() == b.get<std::uint64_t>()
+                                         : a.get<std::int64_t>() == b.get<std::int64_t>();
+        } else {
+          const json& s = a.is_number_unsigned() ? b : a;  // The signed one.
+          const json& u = a.is_number_unsigned() ? a : b;
+          equal = s.get<std::int64_t>() >= 0
+                  && static_cast<std::uint64_t>(s.get<std::int64_t>()) == u.get<std::uint64_t>();
+        }
       }
       if (!equal) errs.push_back(at + ": " + a.dump() + " != " + b.dump());
       return;
@@ -503,8 +528,9 @@ namespace {
 
   std::vector<std::string> data_files() {
     std::vector<std::string> names;
-    for (const auto& e : fs::directory_iterator(datafile("")))
+    for (const auto& e : fs::directory_iterator(datafile(""))) {
       if (e.is_regular_file()) names.push_back(e.path().filename().string());
+    }
     std::sort(names.begin(), names.end());
     return names;
   }
@@ -524,8 +550,9 @@ TEST_CASE("every shared test file matches its expected values and round-trips") 
     TempFile out_inf("_" + fs::path(name).stem().string() + ".inf");
     fs::path target = out.path;
     if (name.size() > 4
-        && (name.substr(name.size() - 4) == ".dat" || name.substr(name.size() - 4) == ".fft"))
+        && (name.substr(name.size() - 4) == ".dat" || name.substr(name.size() - 4) == ".fft")) {
       target = fs::path(out_inf.path).replace_extension(fs::path(name).extension());
+    }
     const json actual = record(datafile(name), expected["format"].get<std::string>(), target);
     std::vector<std::string> errs;
     same(expected["values"], actual, name, errs);

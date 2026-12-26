@@ -39,7 +39,12 @@ target_compile_definitions(
   priwo_tests PRIVATE PRIWO_TEST_DATA="${PRIWO_TEST_DATA}"
                       DOCTEST_CONFIG_USE_STD_HEADERS
 )
-set_target_properties(priwo_tests PROPERTIES CXX_EXTENSIONS NO)
+# The library is C++17: build the tests as C++17 too, so that they check it
+# (a compiler's default may be newer), and so that clangd and clang-tidy see
+# the same standard.
+set_target_properties(
+  priwo_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS NO
+)
 # The tests contain UTF-8 string literals (non-ASCII names and paths).
 target_compile_options(priwo_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
@@ -57,6 +62,10 @@ foreach(header ${PRIWO_HEADERS})
 endforeach()
 add_library(priwo_headers_selfcontained OBJECT ${PRIWO_HEADER_TUS})
 target_link_libraries(priwo_headers_selfcontained PRIVATE priwo::priwo)
+set_target_properties(
+  priwo_headers_selfcontained PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON
+                                         CXX_EXTENSIONS NO
+)
 add_dependencies(priwo_tests priwo_headers_selfcontained)
 
 include(${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake)

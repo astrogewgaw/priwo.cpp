@@ -18,12 +18,14 @@ TEST_CASE("unpack: bit orders") {
 
 TEST_CASE("pack inverts unpack") {
   std::vector<std::uint8_t> in;
+  in.reserve(256);
   for (int i = 0; i < 256; ++i) in.push_back(static_cast<std::uint8_t>(i));
-  for (std::size_t nbits : {1, 2, 4})
+  for (std::size_t nbits : {1, 2, 4}) {
     for (auto order : {BitOrder::little, BitOrder::big}) {
       CAPTURE(nbits);
       CHECK(priwo::pack(priwo::unpack(in, nbits, order), nbits, order) == in);
     }
+  }
 }
 
 TEST_CASE("pack/unpack reject bad arguments") {

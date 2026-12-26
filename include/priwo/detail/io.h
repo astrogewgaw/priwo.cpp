@@ -1,9 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -19,14 +19,6 @@
 
 #if !defined(_WIN32)
 #  include <sys/types.h>  // off_t, for fseeko/ftello
-#endif
-
-#if defined(__MINGW32__)
-#  define PRIWO_PRINTF_FORMAT(f, a) __attribute__((format(__MINGW_PRINTF_FORMAT, f, a)))
-#elif defined(__GNUC__) || defined(__clang__)
-#  define PRIWO_PRINTF_FORMAT(f, a) __attribute__((format(printf, f, a)))
-#else
-#  define PRIWO_PRINTF_FORMAT(f, a)
 #endif
 
 namespace priwo {
@@ -95,8 +87,9 @@ namespace priwo {
       /// Read exactly n bytes, throwing on a short read.
       void read_bytes(void* dst, std::size_t n) {
         if (n == 0) return;
-        if (std::fread(dst, 1, n, get()) != n)
+        if (std::fread(dst, 1, n, get()) != n) {
           fail(std::feof(get()) ? "unexpected end of file" : "read error");
+        }
       }
 
       void write_bytes(const void* src, std::size_t n) {
@@ -109,12 +102,6 @@ namespace priwo {
         T value;
         read_bytes(&value, sizeof(T));
         return value;
-      }
-
-      template <typename T> void read_n(std::vector<T>& out, std::size_t n) {
-        static_assert(std::is_trivially_copyable_v<T>);
-        out.resize(n);
-        read_bytes(out.data(), n * sizeof(T));
       }
 
       template <typename T> void write(const T& value) {
@@ -147,30 +134,6 @@ namespace priwo {
         if (rc != 0) fail("seek error");
       }
 
-      /// Read one line, without its line ending (LF or CRLF). Returns false
-      /// at EOF.
-      bool getline(std::string& line) {
-        line.clear();
-        int c;
-        bool any = false;
-        while ((c = std::fgetc(get())) != EOF) {
-          any = true;
-          if (c == '\n') break;
-          line.push_back(static_cast<char>(c));
-        }
-        if (std::ferror(get())) fail("read error");
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        return any;
-      }
-
-      void printf(const char* fmt, ...) PRIWO_PRINTF_FORMAT(2, 3) {
-        va_list args;
-        va_start(args, fmt);
-        int rc = std::vfprintf(get(), fmt, args);
-        va_end(args);
-        if (rc < 0) fail("write error");
-      }
-
     private:
       fs::path path_;
       struct Closer {
@@ -190,10 +153,10 @@ namespace priwo {
     /// Reverse the byte order of a trivially copyable value.
     template <typename T> T byteswap(T value) {
       static_assert(std::is_trivially_copyable_v<T>);
-      unsigned char bytes[sizeof(T)];
-      std::memcpy(bytes, &value, sizeof(T));
-      std::reverse(bytes, bytes + sizeof(T));
-      std::memcpy(&value, bytes, sizeof(T));
+      std::array<unsigned char, sizeof(T)> bytes{};
+      std::memcpy(bytes.data(), &value, sizeof(T));
+      std::reverse(bytes.begin(), bytes.end());
+      std::memcpy(&value, bytes.data(), sizeof(T));
       return value;
     }
 
@@ -203,58 +166,6 @@ namespace priwo {
       auto b = std::find_if_not(s.begin(), s.end(), isspace);
       auto e = std::find_if_not(s.rbegin(), s.rend(), isspace).base();
       return b < e ? std::string(b, e) : std::string();
-    }
-
-    /// Parse a whole (trimmed) string as a double, or throw.
-    inline double to_double(const std::string& s, const std::string& what) {
-      std::string t = trim(s);
-      char* end = nullptr;
-      errno = 0;
-      double v = std::strtod(t.c_str(), &end);
-      if (t.empty() || end == t.c_str() || errno == ERANGE)
-        throw Error("cannot convert '" + s + "' to a number (" + what + ")");
-      return v;
-    }
-
-    /// Parse a whole (trimmed) string as a long, or throw.
-    inline long to_long(const std::string& s, const std::string& what) {
-      std::string t = trim(s);
-      char* end = nullptr;
-      errno = 0;
-      long v = std::strtol(t.c_str(), &end, 10);
-      if (t.empty() || end == t.c_str() || errno == ERANGE)
-        throw Error("cannot convert '" + s + "' to an integer (" + what + ")");
-      return v;
-    }
-
-    /// Parse a double at `p`, skipping leading whitespace, and advance `p`
-    /// past it. Returns false if there is no number there.
-    inline bool scan_double(const char*& p, double& out) {
-      char* end = nullptr;
-      out = std::strtod(p, &end);
-      if (end == p) return false;
-      p = end;
-      return true;
-    }
-
-    /// Parse a base-10 int at `p`, skipping leading whitespace, and advance
-    /// `p` past it. Returns false if there is no number there.
-    inline bool scan_int(const char*& p, int& out) {
-      char* end = nullptr;
-      errno = 0;
-      const long v = std::strtol(p, &end, 10);
-      if (end == p || errno == ERANGE || v < INT32_MIN || v > INT32_MAX) return false;
-      out = static_cast<int>(v);
-      p = end;
-      return true;
-    }
-
-    /// Skip whitespace, then the character `c` if it is next.
-    inline bool scan_char(const char*& p, char c) {
-      while (std::isspace(static_cast<unsigned char>(*p))) ++p;
-      if (*p != c) return false;
-      ++p;
-      return true;
     }
 
     /// snprintf into a std::string.
@@ -269,9 +180,11 @@ namespace priwo {
     inline std::string read_file(const fs::path& path) {
       File f(path, "rb");
       std::string out;
-      char buffer[65536];
-      std::size_t n;
-      while ((n = std::fread(buffer, 1, sizeof(buffer), f.get())) > 0) out.append(buffer, n);
+      std::array<char, 65536> buffer{};
+      std::size_t n = 0;
+      while ((n = std::fread(buffer.data(), 1, buffer.size(), f.get())) > 0) {
+        out.append(buffer.data(), n);
+      }
       if (std::ferror(f.get())) f.fail("read error");
       return out;
     }
@@ -364,9 +277,9 @@ namespace priwo {
       template <typename T> void put(T value) {
         static_assert(std::is_trivially_copyable_v<T>);
         value = to_endian(value, e_);
-        char b[sizeof(T)];
-        std::memcpy(b, &value, sizeof(T));
-        buf.append(b, sizeof(T));
+        std::array<char, sizeof(T)> b{};
+        std::memcpy(b.data(), &value, sizeof(T));
+        buf.append(b.data(), b.size());
       }
 
       void bytes(const void* data, std::size_t n) { buf.append(static_cast<const char*>(data), n); }
