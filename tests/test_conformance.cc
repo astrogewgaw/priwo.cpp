@@ -4,7 +4,7 @@
 // expected-values file in tests/data/expected, written in terms of the Python
 // priwo's dictionary keys. This test builds the same record from the C++
 // types, compares the two, and checks that every file round-trips byte for
-// byte.
+// byte. GMRT headers are the exception, since they are only read.
 
 #include <doctest/doctest.h>
 #include <priwo/priwo.h>
@@ -15,6 +15,8 @@
 #include <cstring>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 #include "common.h"
@@ -387,6 +389,82 @@ namespace {
             {"sums", sums}};
   }
 
+  json value_json(const Value& value) {
+    return std::visit(
+        [](const auto& v) -> json {
+          using T = std::decay_t<decltype(v)>;
+          if constexpr (std::is_same_v<T, std::monostate>) {
+            return nullptr;
+          } else if constexpr (std::is_same_v<T, Coords>) {
+            json m = json::object();
+            for (const auto& [name, number] : v) m[name] = number;
+            return m;
+          } else if constexpr (std::is_same_v<T, std::vector<Coords>>) {
+            json m = json::array();
+            for (const auto& coords : v) m.push_back(value_json(coords));
+            return m;
+          } else {
+            return v;
+          }
+        },
+        value);
+  }
+
+  json record_values(const Record& r) {
+    json m = json::object();
+    for (const auto& [key, value] : r.fields) m[key] = value_json(value);
+    return m;
+  }
+
+  std::uint32_t mask_bits(const Record& r, const char* key) {
+    std::uint32_t mask = 0;
+    for (const bool bit : std::get<std::vector<bool>>(*r.get(key))) {
+      mask = (mask << 1U) | (bit ? 1U : 0U);
+    }
+    return mask;
+  }
+
+  /// The Header that writes a Record back. All the shared files have every key.
+  spotlight::Header spotlight_header(const Record& r) {
+    const auto text = [&](const char* key) { return r.str(key).value(); };
+    const auto integer = [&](const char* key) { return r.i64(key).value(); };
+    const auto number = [&](const char* key) { return r.f64(key).value(); };
+    spotlight::Header h;
+    h.fname = text("fname");
+    h.beamid = integer("beamid");
+    h.hostid = integer("hostid");
+    h.hostname = text("hostname");
+    h.gtaccode = text("gtaccode");
+    h.observer = text("observer");
+    h.gtactitle = text("gtactitle");
+    h.source = text("source");
+    h.ra = number("ra");
+    h.dec = number("dec");
+    h.nf = integer("nf");
+    h.bw = number("bw");
+    h.f0 = number("f0");
+    h.df = r.f64("fh") == r.f64("f0") ? -number("df") : number("df");
+    h.dt = number("dt");
+    h.mask_x = mask_bits(r, "maskX");
+    h.ant_x = std::get<std::vector<std::string>>(*r.get("antX"));
+    h.mask_y = mask_bits(r, "maskY");
+    h.ant_y = std::get<std::vector<std::string>>(*r.get("antY"));
+    h.beammode = text("beammode");
+    h.npol = integer("npol");
+    h.nbits = integer("nbits");
+    h.dm = r.f64("dm");
+    h.nbaselines = r.i64("nbaselines");
+    h.nbeams = integer("nbeams");
+    h.nbeamsperhost = r.i64("nbeamsperhost");
+    for (const Coords& c : std::get<std::vector<Coords>>(*r.get("beams"))) {
+      h.beams.push_back({c[0].second, c[1].second, static_cast<std::int64_t>(c[2].second),
+                         static_cast<std::int64_t>(c[3].second)});
+    }
+    h.istdate = text("istdate");
+    h.isttime = text("isttime");
+    return h;
+  }
+
   /// The C++ record for a test file; writes it back to `out`.
   json record(const fs::path& path, const std::string& format, const fs::path& out) {
     if (format == "sigproc.fil") {
@@ -460,6 +538,12 @@ namespace {
       const auto r = tempo::readresiduals(path);
       tempo::writeresiduals(out, r);
       return residuals_values(r);
+    }
+    if (format == "gmrt.ahdr") return record_values(gmrt::readahdr(path));
+    if (format == "spotlight.hdr") {
+      const Record r = spotlight::readhdr(path);
+      spotlight::writehdr(out, spotlight_header(r));
+      return record_values(r);
     }
     FAIL("unknown format " << format);
     return {};
@@ -557,8 +641,11 @@ TEST_CASE("every shared test file matches its expected values and round-trips") 
     std::vector<std::string> errs;
     same(expected["values"], actual, name, errs);
     for (const auto& e : errs) ADD_FAIL_CHECK_AT(__FILE__, __LINE__, e);
-    CHECK_MESSAGE(read_bytes(target) == read_bytes(datafile(name)),
-                  name << ": not byte-identical when written back");
+    // GMRT headers are only read: there is no C++ writer for them yet.
+    if (expected["format"] != "gmrt.ahdr") {
+      CHECK_MESSAGE(read_bytes(target) == read_bytes(datafile(name)),
+                    name << ": not byte-identical when written back");
+    }
     if (target != out.path) {
       std::error_code ec;
       fs::remove(target, ec);

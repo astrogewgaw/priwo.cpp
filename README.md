@@ -128,8 +128,8 @@ A few things to keep in mind:
   Byte-swapped `*.pfd` files, and older files without a position, are
   detected and read correctly.
 - `SPOTLIGHT` headers are read into a `Record`, but written from a
-  `priwo::spotlight::Header`, since a `Record` does not keep the file's own
-  bandwidth. Its frequencies are in MHz.
+  `priwo::spotlight::Header`. Frequencies are in MHz in both. Text with a `=`
+  or a line break is not written, since it could not be read back.
 - MJDs that need more than a double's precision (TOAs, polyco epochs) are
   `priwo::Mjd`: an integer day and a fraction.
 

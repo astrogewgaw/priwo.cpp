@@ -4,9 +4,9 @@
 // followed by beam coordinates on lines that start with a space or '#'.
 //
 // Reading gives a Record, with every beam in "beams" and the last one in
-// "coords". It cannot be written back, since it derives the bandwidth and channel
-// width anew. Writing takes a Header instead, and gives the format of SPOTLIGHT's
-// own tool, Dump_multi-beam_FRB_SHM.
+// "coords". Frequencies are in MHz, and the derived fields fl, fh and istdatetime
+// are added; df loses its sign, which fl and fh keep. Writing takes a Header, and
+// gives the format of SPOTLIGHT's own tool, Dump_multi-beam_FRB_SHM.
 
 #include <array>
 #include <cstdint>
@@ -31,6 +31,11 @@ namespace priwo::spotlight {
     gmrt::detail::require_str(h, "istdate", what);
     gmrt::detail::require_str(h, "isttime", what);
     if (!h.i64("nbeams")) throw Error(what + ": missing 'nbeams'");
+    for (const char* name : {"f0", "df"}) {
+      const auto hertz = h.f64(name);
+      if (!hertz) throw Error(what + ": wrong type for '" + name + "'");
+      h.set(name, *hertz / 1e6);
+    }
     gmrt::detail::add_band(h);
     // The beam coordinates follow two extra lines.
     std::vector<Coords> beams;
@@ -120,14 +125,16 @@ namespace priwo::spotlight {
 
     /// Appends one "key = value" line.
     inline void put_line(std::string& out, const std::string& label, const std::string& value) {
-      if (value.find_first_of("\r\n") != std::string::npos) {
-        throw Error("SPOTLIGHT header: line break in '" + label + "'");
+      // The reader could not tell such a value from the lines around it.
+      if (value.find_first_of("=\r\n") != std::string::npos) {
+        throw Error("SPOTLIGHT header: '=' or line break in '" + label + "'");
       }
       out += priwo::detail::pad_right(label, 27) + "= " + value + "\n";
     }
   }  // namespace detail
 
-  /// The text of a SPOTLIGHT beam header. Throws if a string holds a line break.
+  /// The text of a SPOTLIGHT beam header. Throws if a string holds a '=' or a
+  /// line break.
   inline std::string format_hdr(const Header& h) {
     const auto integer
         = [](std::optional<std::int64_t> v) { return v ? std::to_string(*v) : std::string("NA"); };
@@ -182,8 +189,7 @@ namespace priwo::spotlight {
     priwo::detail::write_file(path, text);
   }
 
-  /// Not supported: always throws. A Record does not hold a whole header; write
-  /// a Header instead.
+  /// Not supported: always throws. Write a Header instead.
   inline void writehdr(const fs::path& path, const Record&) {
     throw Error(path, "a Record cannot be written as a SPOTLIGHT header; use spotlight::Header");
   }

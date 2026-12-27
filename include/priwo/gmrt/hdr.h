@@ -222,7 +222,8 @@ namespace priwo::gmrt {
     }
 
     /// Parse "key = value" lines. Lines that start with '#' or a space are
-    /// returned in `extras`.
+    /// returned in `extras`. Text keeps the whitespace at its end, so that it
+    /// can be written back as it was, but for the date and time.
     inline Record parse_equals(const std::string& text, const std::vector<Field>& table,
                                const std::string& what, std::vector<std::string>& extras) {
       Record h;
@@ -242,7 +243,12 @@ namespace priwo::gmrt {
         }
         const std::string label = priwo::detail::trim(line.substr(0, eq));
         if (const Field* f = lookup(table, label)) {
-          h.set(f->name, convert(f->kind, priwo::detail::trim(line.substr(eq + 1)), label));
+          std::string value = priwo::detail::trim(line.substr(eq + 1));
+          const bool clock = std::string(f->name) == "istdate" || std::string(f->name) == "isttime";
+          if (f->kind == Kind::str && !clock && !value.empty()) {
+            value = line.substr(line.find(value, eq + 1));
+          }
+          h.set(f->name, convert(f->kind, value, label));
         }
       }
       return h;
@@ -259,20 +265,20 @@ namespace priwo::gmrt {
       if (!h.str(key)) throw Error(what + ": missing '" + key + "'");
     }
 
+    /// Add fl and fh, and bw unless the header gives its own; make df positive.
     inline void add_band(Record& h) {
       const auto f0 = h.f64("f0"), df = h.f64("df");
       const auto nf = h.i64("nf");
       if (!f0 || !df || !nf) throw Error("f0/df/nf: wrong type");
       const double width = std::abs(*df);
       const double bw = static_cast<double>(*nf) * width;
+      if (!h.f64("bw")) h.set("bw", bw);
       if (*df < 0.0) {
         h.set("fh", *f0);
         h.set("df", width);
-        h.set("bw", bw);
         h.set("fl", *f0 - bw + 0.5 * width);
       } else {
         h.set("fl", *f0);
-        h.set("bw", bw);
         h.set("fh", *f0 + bw - 0.5 * width);
       }
     }

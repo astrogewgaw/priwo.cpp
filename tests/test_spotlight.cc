@@ -94,8 +94,9 @@ TEST_CASE("spotlight: a written header reads back") {
   CHECK(r.i64("hostid") == 3);
   CHECK(r.str("source") == "CRAB");
   CHECK(r.i64("nf") == 4096);
-  CHECK(r.f64("fh") == 750e6);  // The channel width is negative: channel 0 is the highest.
-  CHECK(r.f64("df") == 48828.125);
+  CHECK(r.f64("fh") == 750.0);  // The channel width is negative: channel 0 is the highest.
+  CHECK(r.f64("df") == 0.048828125);
+  CHECK(r.f64("bw") == 200.0);
   CHECK(r.f64("dt") == 1310.72);
   CHECK(r.f64("dm") == 12.5);
   CHECK(r.i64("nbaselines") == 6);
@@ -133,12 +134,26 @@ TEST_CASE("spotlight: empty values are written as NA") {
   CHECK(text.find("Total No. of Beams/host    = NA\n") != std::string::npos);
 }
 
-TEST_CASE("spotlight: a line break in a string is refused, and nothing is written") {
+TEST_CASE("spotlight: the bandwidth is the file's own, and text keeps its trailing spaces") {
   spotlight::Header h = header();
-  h.gtactitle = "Two\nlines";
-  const TempFile tmp(".ahdr");
-  CHECK_THROWS_AS(spotlight::writehdr(tmp.path, h), priwo::Error);
-  CHECK_FALSE(fs::exists(tmp.path));
+  h.bw = 199.5;
+  h.gtactitle = "A test ";
+  h.istdate = "01/01/2026 ";
+  const priwo::Record r = spotlight::parse_hdr(spotlight::format_hdr(h));
+  CHECK(r.f64("bw") == 199.5);
+  CHECK(r.str("gtactitle") == "A test ");
+  CHECK(r.str("istdatetime") == "01/01/2026 05:30:00.250000");
+}
+
+TEST_CASE("spotlight: text that would not read back is refused, and nothing is written") {
+  for (const char* title : {"Two\nlines", "Two\rlines", "DM = 0"}) {
+    CAPTURE(title);
+    spotlight::Header h = header();
+    h.gtactitle = title;
+    const TempFile tmp(".ahdr");
+    CHECK_THROWS_AS(spotlight::writehdr(tmp.path, h), priwo::Error);
+    CHECK_FALSE(fs::exists(tmp.path));
+  }
 }
 
 TEST_CASE("spotlight: a Record cannot be written") {
