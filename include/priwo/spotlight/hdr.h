@@ -10,7 +10,6 @@
 
 #include <array>
 #include <cstdint>
-#include <cstdio>
 #include <optional>
 #include <string>
 #include <utility>
@@ -105,76 +104,50 @@ namespace priwo::spotlight {
     std::string isttime;                        ///< Time of the first sample, hh:mm:ss.s
   };
 
-  namespace detail {
-    /// A number in one of the header's printf formats.
-    template <typename... Args> std::string print(const char* format, Args... args) {
-      const int n = std::snprintf(nullptr, 0, format, args...);
-      if (n < 0) throw Error("SPOTLIGHT header: cannot format a value");
-      std::string s(static_cast<std::size_t>(n) + 1, '\0');
-      std::snprintf(s.data(), s.size(), format, args...);
-      s.pop_back();
-      return s;
-    }
-
-    /// Names, each followed by a space.
-    inline std::string name_list(const std::vector<std::string>& names) {
-      std::string s;
-      for (const auto& name : names) s += name + " ";
-      return s;
-    }
-
-    /// Appends one "key = value" line.
-    inline void put_line(std::string& out, const std::string& label, const std::string& value) {
-      // The reader could not tell such a value from the lines around it.
-      if (value.find_first_of("=\r\n") != std::string::npos) {
-        throw Error("SPOTLIGHT header: '=' or line break in '" + label + "'");
-      }
-      out += priwo::detail::pad_right(label, 27) + "= " + value + "\n";
-    }
-  }  // namespace detail
-
   /// The text of a SPOTLIGHT beam header. Throws if a string holds a '=' or a
   /// line break.
   inline std::string format_hdr(const Header& h) {
     const auto integer
         = [](std::optional<std::int64_t> v) { return v ? std::to_string(*v) : std::string("NA"); };
     std::string out;
-    detail::put_line(out, "Header file", h.fname);
-    detail::put_line(out, "Beam ID", integer(h.beamid));
-    detail::put_line(out, "Host ID", integer(h.hostid));
-    detail::put_line(out, "Host name", h.hostname);
-    detail::put_line(out, "GTAC code", h.gtaccode);
-    detail::put_line(out, "Observer", h.observer);
-    detail::put_line(out, "GTAC title", h.gtactitle);
-    detail::put_line(out, "Source", h.source);
-    detail::put_line(out, "Source RA (Rad)", detail::print("%f", h.ra));
-    detail::put_line(out, "Source DEC (Rad)", detail::print("%f", h.dec));
-    detail::put_line(out, "Channels", integer(h.nf));
-    detail::put_line(out, "Bandwidth (MHz)", detail::print("%f", h.bw));
-    detail::put_line(out, "Frequency Ch. 0  (Hz)", detail::print("%f", h.f0 * 1e6));
-    detail::put_line(out, "Channel width (Hz)", detail::print("%f", h.df * 1e6));
-    detail::put_line(out, "Sampling time  (uSec)", detail::print("%.2f", h.dt));
-    detail::put_line(out, "Antenna mask pol1", detail::print("0x%x", unsigned{h.mask_x}));
-    detail::put_line(out, "Antennas pol1", detail::name_list(h.ant_x));
-    detail::put_line(out, "Antenna mask pol2", detail::print("0x%x", unsigned{h.mask_y}));
-    detail::put_line(out, "Antennas pol2", detail::name_list(h.ant_y));
-    detail::put_line(out, "Beam mode", h.beammode);
-    detail::put_line(out, "No. of stokes", integer(h.npol));
-    detail::put_line(out, "Num bits/sample", integer(h.nbits));
-    detail::put_line(out, "De-Disperion DM", h.dm ? detail::print("%f", *h.dm) : "NA");
+    gmrt::detail::put_line(out, "Header file", h.fname);
+    gmrt::detail::put_line(out, "Beam ID", integer(h.beamid));
+    gmrt::detail::put_line(out, "Host ID", integer(h.hostid));
+    gmrt::detail::put_line(out, "Host name", h.hostname);
+    gmrt::detail::put_line(out, "GTAC code", h.gtaccode);
+    gmrt::detail::put_line(out, "Observer", h.observer);
+    gmrt::detail::put_line(out, "GTAC title", h.gtactitle);
+    gmrt::detail::put_line(out, "Source", h.source);
+    gmrt::detail::put_line(out, "Source RA (Rad)", gmrt::detail::print("%f", h.ra));
+    gmrt::detail::put_line(out, "Source DEC (Rad)", gmrt::detail::print("%f", h.dec));
+    gmrt::detail::put_line(out, "Channels", integer(h.nf));
+    gmrt::detail::put_line(out, "Bandwidth (MHz)", gmrt::detail::print("%f", h.bw));
+    gmrt::detail::put_line(out, "Frequency Ch. 0  (Hz)", gmrt::detail::print("%f", h.f0 * 1e6));
+    gmrt::detail::put_line(out, "Channel width (Hz)", gmrt::detail::print("%f", h.df * 1e6));
+    gmrt::detail::put_line(out, "Sampling time  (uSec)", gmrt::detail::print("%.2f", h.dt));
+    gmrt::detail::put_line(out, "Antenna mask pol1",
+                           gmrt::detail::print("0x%x", unsigned{h.mask_x}));
+    gmrt::detail::put_line(out, "Antennas pol1", gmrt::detail::name_list(h.ant_x));
+    gmrt::detail::put_line(out, "Antenna mask pol2",
+                           gmrt::detail::print("0x%x", unsigned{h.mask_y}));
+    gmrt::detail::put_line(out, "Antennas pol2", gmrt::detail::name_list(h.ant_y));
+    gmrt::detail::put_line(out, "Beam mode", h.beammode);
+    gmrt::detail::put_line(out, "No. of stokes", integer(h.npol));
+    gmrt::detail::put_line(out, "Num bits/sample", integer(h.nbits));
+    gmrt::detail::put_line(out, "De-Disperion DM", h.dm ? gmrt::detail::print("%f", *h.dm) : "NA");
     out += "## -------------------------------------------------------\n";
-    detail::put_line(out, "No. of PC Baselines", integer(h.nbaselines));
+    gmrt::detail::put_line(out, "No. of PC Baselines", integer(h.nbaselines));
     // SPOTLIGHT's tool writes a space after this number, and only this one.
-    detail::put_line(out, "Total No. of Beams", integer(h.nbeams) + " ");
-    detail::put_line(out, "Total No. of Beams/host", integer(h.nbeamsperhost));
+    gmrt::detail::put_line(out, "Total No. of Beams", integer(h.nbeams) + " ");
+    gmrt::detail::put_line(out, "Total No. of Beams/host", integer(h.nbeamsperhost));
     out += "## -         RA             DEC   BM-Idx   BM-SubIdx\n";
     for (const auto& b : h.beams) {
-      out += detail::print("%15.10f %15.10f      %3lld         %3lld\n", b.ra, b.dec,
-                           static_cast<long long>(b.bmidx),      // NOLINT(google-runtime-int)
-                           static_cast<long long>(b.bmsubidx));  // NOLINT(google-runtime-int)
+      out += gmrt::detail::print("%15.10f %15.10f      %3lld         %3lld\n", b.ra, b.dec,
+                                 static_cast<long long>(b.bmidx),      // NOLINT(google-runtime-int)
+                                 static_cast<long long>(b.bmsubidx));  // NOLINT(google-runtime-int)
     }
-    detail::put_line(out, "Date", h.istdate);
-    detail::put_line(out, "IST Time", h.isttime);
+    gmrt::detail::put_line(out, "Date", h.istdate);
+    gmrt::detail::put_line(out, "IST Time", h.isttime);
     return out;
   }
 

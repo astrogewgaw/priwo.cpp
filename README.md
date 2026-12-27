@@ -39,7 +39,8 @@ the following data formats:
 - [**`TEMPO`**][tempo]/[**`TEMPO2`**][tempo2] times of arrival (`*.tim`), in
   the Princeton, Parkes, ITOA and `TEMPO2` formats,
 - [**`TEMPO`**][tempo] binary residuals (`resid2.tmp`),
-- [**`GMRT`**][gmrt] raw data and headers (`*.hdr`, `*.ahdr`; reading only),
+- [**`GMRT`**][gmrt] raw data and headers (`*.hdr`, `*.ahdr`; only
+  `*.ahdr` can be written),
 - **`SPOTLIGHT`** beam headers.
 
 Like `priwo`, its API is deliberately _low-level_. Each function handles a
@@ -79,7 +80,7 @@ them.
 | `TEMPO` parameter files      | `priwo/tempo/par.h`       | `readpar`      | `writepar`      |
 | `TEMPO` times of arrival     | `priwo/tempo/toas.h`      | `readtim`      | `writetim`      |
 | `TEMPO` binary residuals     | `priwo/tempo/residuals.h` | `readresiduals`| `writeresiduals`|
-| `GMRT` headers               | `priwo/gmrt/hdr.h`        | `readhdr`, `readahdr` | unsupported |
+| `GMRT` headers               | `priwo/gmrt/hdr.h`        | `readhdr`, `readahdr` | `writeahdr` |
 | `GMRT` raw data              | `priwo/gmrt/raw.h`        | `readraw`      | unsupported     |
 | `SPOTLIGHT` headers          | `priwo/spotlight/hdr.h`   | `readhdr`      | `writehdr`      |
 

@@ -539,7 +539,11 @@ namespace {
       tempo::writeresiduals(out, r);
       return residuals_values(r);
     }
-    if (format == "gmrt.ahdr") return record_values(gmrt::readahdr(path));
+    if (format == "gmrt.ahdr") {
+      const Record r = gmrt::readahdr(path);
+      gmrt::writeahdr(out, r);
+      return record_values(r);
+    }
     if (format == "spotlight.hdr") {
       const Record r = spotlight::readhdr(path);
       spotlight::writehdr(out, spotlight_header(r));
@@ -641,11 +645,8 @@ TEST_CASE("every shared test file matches its expected values and round-trips") 
     std::vector<std::string> errs;
     same(expected["values"], actual, name, errs);
     for (const auto& e : errs) ADD_FAIL_CHECK_AT(__FILE__, __LINE__, e);
-    // GMRT headers are only read: there is no C++ writer for them yet.
-    if (expected["format"] != "gmrt.ahdr") {
-      CHECK_MESSAGE(read_bytes(target) == read_bytes(datafile(name)),
-                    name << ": not byte-identical when written back");
-    }
+    CHECK_MESSAGE(read_bytes(target) == read_bytes(datafile(name)),
+                  name << ": not byte-identical when written back");
     if (target != out.path) {
       std::error_code ec;
       fs::remove(target, ec);

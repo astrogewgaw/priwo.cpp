@@ -2,13 +2,15 @@
 
 // GMRT headers: a "key : value" header (<file>.hdr) or a "key = value" ASCII
 // header (<file>.ahdr). Frequencies are returned in MHz, and the derived
-// fields fl, fh, bw and istdatetime are added. Writing is not supported yet.
+// fields fl, fh, bw and istdatetime are added. Only ASCII headers can be written.
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "priwo/detail/io.h"
@@ -64,6 +66,7 @@ namespace priwo::gmrt {
       return f;
     }
 
+    /// In the order in which format_ahdr writes them.
     inline const std::vector<Field>& ahdr_fields() {
       static const std::vector<Field> f = {
           {"Header file", "fname", Kind::str},
@@ -318,6 +321,118 @@ namespace priwo::gmrt {
       }
       return found;
     }
+
+    // ---- Writing "key = value" headers ----
+
+    /// A number in one of the header's printf formats.
+    template <typename... Args> std::string print(const char* format, Args... args) {
+      const int n = std::snprintf(nullptr, 0, format, args...);
+      if (n < 0) throw Error("cannot format a header value");
+      std::string s(static_cast<std::size_t>(n) + 1, '\0');
+      std::snprintf(s.data(), s.size(), format, args...);
+      s.pop_back();
+      return s;
+    }
+
+    /// Names, each followed by a space.
+    inline std::string name_list(const std::vector<std::string>& names) {
+      std::string s;
+      for (const auto& name : names) s += name + " ";
+      return s;
+    }
+
+    /// Appends one "key = value" line.
+    inline void put_line(std::string& out, const std::string& label, const std::string& value) {
+      // The reader could not tell such a value from the lines around it.
+      if (value.find_first_of("=\r\n") != std::string::npos) {
+        throw Error("header: '=' or line break in '" + label + "'");
+      }
+      out += priwo::detail::pad_right(label, 27) + "= " + value + "\n";
+    }
+
+    /// A finite number.
+    inline double finite(const Record& h, const std::string& key) {
+      const auto v = h.f64(key);
+      if (!v) throw Error(key + ": wrong type");
+      if (!std::isfinite(*v)) throw Error(key + ": not finite");
+      return *v;
+    }
+
+    /// The channel width with its sign, which is negative if channel 0 is the
+    /// top of the band.
+    inline double signed_width(const Record& h) {
+      const double df = finite(h, "df");
+      if (df < 0.0) return df;
+      const double f0 = finite(h, "f0");
+      const bool has_fl = h.get("fl"), has_fh = h.get("fh");
+      if (has_fl && finite(h, "fl") == f0) return df;
+      if (has_fh && finite(h, "fh") == f0) return -df;
+      if (has_fl && has_fh) throw Error("f0: is neither fl nor fh");
+      return df;
+    }
+
+    /// An antenna mask in hexadecimal.
+    inline std::string mask_text(const std::vector<bool>& bits, const std::string& key) {
+      if (bits.empty() || bits.size() > 64) throw Error(key + ": invalid antenna mask");
+      std::uint64_t mask = 0;
+      for (const bool bit : bits) mask = mask << 1U | (bit ? 1U : 0U);
+      return print("0x%llx", static_cast<unsigned long long>(mask));  // NOLINT(google-runtime-int)
+    }
+
+    /// The text of one field of a GMRT ASCII header, which `h` holds as `value`.
+    inline std::string ahdr_text(const Record& h, const Field& field, const Value& value) {
+      const std::string key = field.name;
+      const bool missing = std::holds_alternative<std::monostate>(value);
+      switch (field.kind) {
+        case Kind::str:
+          if (const auto* s = std::get_if<std::string>(&value)) return *s;
+          break;
+        case Kind::nullable_integer:
+          if (missing) return "NA";
+          [[fallthrough]];
+        case Kind::integer:
+          if (const auto* i = std::get_if<std::int64_t>(&value)) return std::to_string(*i);
+          break;
+        case Kind::nullable_number:
+          if (missing) return "NA";
+          [[fallthrough]];
+        case Kind::number: {
+          const double v = finite(h, key);
+          if (key == "pfbtaps") return priwo::detail::display(v);
+          if (key == "dt") return print("%.2f", v * 1e6);
+          if (key == "f0") return print("%f", v * 1e6);
+          if (key == "df") return print("%f", signed_width(h) * 1e6);
+          return print("%f", v);
+        }
+        case Kind::flag:
+          // The files have a space after these.
+          if (const auto* b = std::get_if<bool>(&value)) return *b ? "ON " : "OFF ";
+          break;
+        case Kind::str_list:
+          if (const auto* names = std::get_if<std::vector<std::string>>(&value)) {
+            for (const auto& name : *names) {
+              if (priwo::detail::tokens(name) != std::vector<std::string>{name}) {
+                std::string message = key;
+                message += ": invalid antenna '";
+                message += name;
+                message += '\'';
+                throw Error(message);
+              }
+            }
+            return name_list(*names);
+          }
+          break;
+        case Kind::mask:
+          if (const auto* bits = std::get_if<std::vector<bool>>(&value)) {
+            return mask_text(*bits, key);
+          }
+          break;
+        case Kind::pol:
+        case Kind::number_list:
+          break;  // Not in ASCII headers.
+      }
+      throw Error(key + ": wrong type");
+    }
   }  // namespace detail
 
   /// Parse the text of a GMRT "key : value" header.
@@ -394,9 +509,34 @@ namespace priwo::gmrt {
     throw Error(path, "writing GMRT headers is not supported");
   }
 
-  /// Not supported yet: always throws.
-  inline void writeahdr(const fs::path& path, const Record&) {
-    throw Error(path, "writing GMRT ASCII headers is not supported");
+  /// The text of a GMRT ASCII header, from a Record like the one readahdr
+  /// returns. f0, df, nf, dt, nbits, istdate and isttime are required; other
+  /// fields are left out if they are missing. Channel 0 is the highest if f0
+  /// equals fh or df is negative, else the lowest. Throws if a string holds a
+  /// '=' or a line break.
+  inline std::string format_ahdr(const Record& h) {
+    const std::string what = "GMRT ASCII header";
+    detail::require(h, what);
+    detail::require_str(h, "istdate", what);
+    detail::require_str(h, "isttime", what);
+    std::string out;
+    for (const auto& field : detail::ahdr_fields()) {
+      if (const Value* value = h.get(field.name)) {
+        detail::put_line(out, field.label, detail::ahdr_text(h, field, *value));
+      }
+    }
+    return out;
+  }
+
+  /// Write a GMRT ASCII header. The file is written atomically.
+  inline void writeahdr(const fs::path& path, const Record& hdr) {
+    std::string text;
+    try {
+      text = format_ahdr(hdr);
+    } catch (const Error& e) {
+      throw Error(path, e.what());
+    }
+    priwo::detail::write_file(path, text);
   }
 
 }  // namespace priwo::gmrt
