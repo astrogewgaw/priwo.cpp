@@ -40,7 +40,7 @@ the following data formats:
   the Princeton, Parkes, ITOA and `TEMPO2` formats,
 - [**`TEMPO`**][tempo] binary residuals (`resid2.tmp`),
 - [**`GMRT`**][gmrt] raw data and headers (`*.hdr`, `*.ahdr`; reading only),
-- **`SPOTLIGHT`** beam headers (reading only).
+- **`SPOTLIGHT`** beam headers.
 
 Like `priwo`, its API is deliberately _low-level_. Each function handles a
 single file format and takes or returns a plain struct. This allows users to
@@ -81,7 +81,7 @@ them.
 | `TEMPO` binary residuals     | `priwo/tempo/residuals.h` | `readresiduals`| `writeresiduals`|
 | `GMRT` headers               | `priwo/gmrt/hdr.h`        | `readhdr`, `readahdr` | unsupported |
 | `GMRT` raw data              | `priwo/gmrt/raw.h`        | `readraw`      | unsupported     |
-| `SPOTLIGHT` headers          | `priwo/spotlight/hdr.h`   | `readhdr`      | unsupported     |
+| `SPOTLIGHT` headers          | `priwo/spotlight/hdr.h`   | `readhdr`      | `writehdr`      |
 
 ```cpp
 #include <priwo/priwo.h>
@@ -127,6 +127,9 @@ A few things to keep in mind:
 - `*.pfd` profiles are laid out as `npart × nsub × proflen`, as in `PRESTO`.
   Byte-swapped `*.pfd` files, and older files without a position, are
   detected and read correctly.
+- `SPOTLIGHT` headers are read into a `Record`, but written from a
+  `priwo::spotlight::Header`, since a `Record` does not keep the file's own
+  bandwidth. Its frequencies are in MHz.
 - MJDs that need more than a double's precision (TOAs, polyco epochs) are
   `priwo::Mjd`: an integer day and a fraction.
 

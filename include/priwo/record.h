@@ -12,10 +12,13 @@
 
 namespace priwo {
 
+  /// Named numbers, such as the coordinates of a beam.
+  using Coords = std::vector<std::pair<std::string, double>>;
+
   /// A header value. std::monostate is a missing value ("NA").
   using Value = std::variant<std::monostate, bool, std::int64_t, double, std::string,
                              std::vector<std::string>, std::vector<bool>, std::vector<double>,
-                             std::vector<std::pair<std::string, double>>>;
+                             Coords, std::vector<Coords>>;
 
   /// Fields in the order they were first set.
   struct Record {
