@@ -425,10 +425,10 @@ TEST_CASE("readfil/writefil: bad or huge channel and IF counts are rejected") {
   TempFile tmp(".fil");
   Header h;
   h.nbits = 64;
-  for (const auto& [nchans, nifs] : {std::pair{4, 0}, {4, -1}, {1073741824, 1073741824}}) {
-    CAPTURE(nifs);
-    h.nchans = nchans;
-    h.nifs = nifs;
+  for (const auto& counts : {std::pair{4, 0}, {4, -1}, {1073741824, 1073741824}}) {
+    CAPTURE(counts.second);
+    h.nchans = counts.first;
+    h.nifs = counts.second;
     writehdr(tmp.path, h);
     write_bytes(tmp.path, read_bytes(tmp.path) + std::string(64, 'a'));
     CHECK_THROWS_AS(readfil(tmp.path), priwo::Error);
