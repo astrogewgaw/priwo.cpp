@@ -227,3 +227,38 @@ TEST_CASE("readpfd: truncated or padded files") {
   write_bytes(tmp.path, bytes + std::string(8, '\0'));
   CHECK_THROWS_WITH_AS(readpfd(tmp.path), doctest::Contains("unexpected bytes"), priwo::Error);
 }
+
+TEST_CASE("writeinf: the epoch carries into the day, and a bad fraction is an error") {
+  Inf inf = readinf(datafile("test.inf"));
+  TempFile tmp(".inf");
+  for (const double frac : {1.25, -0.25}) {
+    inf.mjd_f = frac;
+    CHECK_THROWS_WITH_AS(writeinf(tmp.path, inf), doctest::Contains("mjd_f"), priwo::Error);
+  }
+  inf.mjd_i = 55000;
+  inf.mjd_f = 0.9999999999999999;
+  writeinf(tmp.path, inf);
+  const Inf back = readinf(tmp.path);
+  CHECK(back.mjd_i == 55001);
+  CHECK(back.mjd_f == 0.0);
+}
+
+TEST_CASE("writeinf: a line break in a value is an error") {
+  Inf inf = readinf(datafile("test.inf"));
+  TempFile tmp(".inf");
+  for (const char* object : {"a\nb", "a\rb"}) {
+    inf.object = object;
+    CHECK_THROWS_WITH_AS(writeinf(tmp.path, inf), doctest::Contains("line break"), priwo::Error);
+  }
+}
+
+TEST_CASE("readbestprof/writebestprof: the profile must be as long as the header says") {
+  Bestprof bp = readbestprof(datafile("test.bestprof"));
+  bp.data.pop_back();
+  TempFile tmp(".bestprof");
+  CHECK_THROWS_WITH_AS(writebestprof(tmp.path, bp), doctest::Contains("127 bins"), priwo::Error);
+  std::string text = read_bytes(datafile("test.bestprof"));
+  text.erase(text.rfind('\n', text.size() - 2) + 1);
+  write_bytes(tmp.path, text);
+  CHECK_THROWS_WITH_AS(readbestprof(tmp.path), doctest::Contains("127 bins"), priwo::Error);
+}

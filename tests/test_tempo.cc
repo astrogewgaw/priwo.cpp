@@ -5,6 +5,7 @@
 #include <priwo/tempo/toas.h>
 
 #include <string>
+#include <vector>
 
 #include "common.h"
 
@@ -160,4 +161,81 @@ TEST_CASE("readresiduals/writeresiduals") {
   CHECK(back.rows.back().bat == r.rows.back().bat);
   write_bytes(tmp.path, read_bytes(datafile("resid2.tmp")).substr(0, 100));
   CHECK_THROWS_AS(readresiduals(tmp.path), priwo::Error);
+}
+
+TEST_CASE("writepolycos: a site that would run into F0 is an error") {
+  Polycos p = readpolycos(datafile("test.polycos"));
+  TempFile tmp(".polycos");
+  for (const char* site : {"meerkat", "a b", ""}) {
+    p.blocks[0].site = site;
+    CHECK_THROWS_AS(writepolycos(tmp.path, p), priwo::Error);
+  }
+}
+
+namespace {
+  Toa made_up(TimFormat format) {
+    Toa t;
+    t.format = format;
+    t.name = "a.ar";
+    t.freq = 1400.0;
+    t.mjd = {55000, 0.25};
+    t.mjd_decimals = 2;
+    t.error = 1.0;
+    t.site = "1";
+    return t;
+  }
+}  // namespace
+
+TEST_CASE("format_toa: an edit keeps small values") {
+  Toa t = parse_toa("a.ar 1400.12345678 55000.25 0.00012 ao", TimFormat::tempo2);
+  t.site = "gbt";
+  CHECK(format_toa(t) == "a.ar 1400.12345678 55000.25 0.00012 gbt");
+}
+
+TEST_CASE("format_toa: values that would not read back are errors") {
+  struct Case {
+    TimFormat format;
+    void (*change)(Toa&);
+  };
+  const std::vector<Case> cases = {
+      {TimFormat::itoa, [](Toa& t) { t.error = 1000.0; }},
+      {TimFormat::itoa, [](Toa& t) { t.dm_offset = 1000.0; }},
+      {TimFormat::parkes, [](Toa& t) { t.error = 100000.0; }},
+      {TimFormat::parkes, [](Toa& t) { t.phase_offset = 100000.0; }},
+      {TimFormat::princeton, [](Toa& t) { t.error = 1000000.0; }},
+      {TimFormat::princeton, [](Toa& t) { t.freq = 100000.0; }},
+      {TimFormat::princeton, [](Toa& t) { t.error = 0.004; }},
+      {TimFormat::princeton, [](Toa& t) { t.mjd.frac = 1.25; }},
+      {TimFormat::tempo2, [](Toa& t) { t.name = "a b"; }},
+      {TimFormat::tempo2, [](Toa& t) { t.flags = {{"fe", ""}, {"be", "x"}}; }},
+  };
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    CAPTURE(i);
+    Toa t = made_up(cases[i].format);
+    CHECK_NOTHROW(format_toa(t));
+    cases[i].change(t);
+    CHECK_THROWS_AS(format_toa(t), priwo::Error);
+  }
+}
+
+TEST_CASE("format_toa: the MJD is rounded to the decimals that fit") {
+  Toa t = made_up(TimFormat::itoa);
+  t.mjd.frac = 0.12345678901239;
+  t.mjd_decimals = 15;
+  CHECK(format_toa(t).find("55000.1234567890124") != std::string::npos);
+}
+
+TEST_CASE("readtim: after FORMAT 1, every TOA is a TEMPO2 one") {
+  TempFile tmp(".tim");
+  for (std::size_t n = 0; n < 40; ++n) {
+    CAPTURE(n);
+    const std::string name = n == 0 ? "a" : " " + std::string(n, 'x');
+    write_bytes(tmp.path, "FORMAT 1\nc a note\n" + name + " 1400.000 55000.123456789 1.0 ao\n");
+    const TimFile tim = readtim(tmp.path);
+    CHECK(tim.lines[1].kind == TimLine::Kind::comment);
+    const Toa& t = tim.lines[2].toa;
+    CHECK(t.format == TimFormat::tempo2);
+    CHECK(t.freq == 1400.0);
+    CHECK(t.site == "ao");
+  }
 }

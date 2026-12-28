@@ -131,6 +131,18 @@ namespace priwo::tempo {
         if (unchanged) return p.raw;
       }
       if (p.coeffs.empty()) throw Error(path, "a polyco block needs coefficients");
+      if (!p.tmid.valid() || !p.rphase.valid()) {
+        throw Error(path, "polyco fractions must be in [0, 1)");
+      }
+      for (const std::string* s : {&p.psr, &p.date, &p.utc, &p.site}) {
+        if (!priwo::detail::is_token(*s)) {
+          throw Error(path, "polyco text must not be empty or have spaces: '" + *s + "'");
+        }
+      }
+      // The site follows F0, and needs a space before it.
+      if (p.site.size() > 4) {
+        throw Error(path, "polyco site '" + p.site + "' is wider than 4 columns");
+      }
       std::string l1 = pad_right(p.psr, 10) + pad_left(p.date, 10) + pad_left(p.utc, 11)
                        + pad_left(p.tmid.format(11), 20) + format("%21.6f", p.dm);
       if (p.doppler) {

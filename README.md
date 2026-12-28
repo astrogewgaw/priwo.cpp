@@ -52,9 +52,12 @@ projects, without worrying about [**dependency hell**][dependency_hell].
 
 `priwo.cpp` implements the same formats, the same way, as
 [**`priwo`**][priwo] (Python) and its Rust port, except `PSRFITS`, which only
-the Rust port reads. Every file is written back exactly as it was read, byte
-for byte: comments, blank lines, line endings, the digits of every value and
-even padding bytes are kept, and only values you change are reformatted. The
+the Rust port reads. A file written by its format's own tools is written back
+exactly as it was read, byte for byte: comments, line endings, the digits of
+every value and even padding bytes are kept, and only the lines you change are
+reformatted. (Mixed line endings, blank lines between polycos, empty or
+differently padded values in `*.inf` files, and unknown lines in GMRT and
+SPOTLIGHT headers are not kept.) The
 three share their test data, which lives in `priwo`'s `tests/data`, along with
 the values every implementation must read from each file. `priwo.cpp` is
 tested against them with [**`doctest`**][doctest]. If you find a bug, or would like to suggest
@@ -131,6 +134,13 @@ A few things to keep in mind:
 - `SPOTLIGHT` headers are read into a `Record`, but written from a
   `priwo::spotlight::Header`. Frequencies are in MHz in both. Text with a `=`
   or a line break is not written, since it could not be read back.
+- An integer type that cannot hold a sample exactly, as in
+  `readfil<std::uint8_t>` of 16-bit data with a 300 in it, is an error.
+- `GMRT` headers give `dt` in microseconds if read from a `*.hdr` file, but in
+  **seconds** from a `*.ahdr` file. The `isttime` and `istdatetime` of a
+  `*.hdr` file come from its `UTC` line, despite their names.
+- A TOA written in another format loses what that format has no place for:
+  flags outside `TEMPO2`, DM and phase offsets in it.
 - MJDs that need more than a double's precision (TOAs, polyco epochs) are
   `priwo::Mjd`: an integer day and a fraction.
 

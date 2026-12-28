@@ -29,7 +29,7 @@ namespace priwo::presto {
     std::string dec;         ///< J2000 declination, dd:mm:ss.ssss
     std::string observer;    ///< Data observed by
     std::int64_t mjd_i = 0;  ///< Epoch of observation (MJD), integer part
-    double mjd_f = 0.0;      ///< Epoch of observation (MJD), fractional part
+    double mjd_f = 0.0;      ///< Epoch of observation (MJD), fractional part, in [0, 1)
     bool bary = false;       ///< Barycentred?
 
     std::uint64_t nsamples = 0;  ///< Number of bins in the time series
@@ -211,6 +211,9 @@ namespace priwo::presto {
       using priwo::detail::format;
       std::string s;
       auto line = [&](const std::string& label, const std::string& value) {
+        if (value.find_first_of("\r\n") != std::string::npos) {
+          throw Error(path, "line break in '" + label + "'");
+        }
         s += format(" %-39s=  ", label.c_str()) + value + "\n";
       };
       const std::string yn = inf.legacy_labels ? "(1=yes, 0=no)" : "(1 yes, 0 no)";
@@ -223,9 +226,9 @@ namespace priwo::presto {
         line("J2000 Right Ascension (hh:mm:ss.ssss)", inf.ra);
         line("J2000 Declination     (dd:mm:ss.ssss)", inf.dec);
         line("Data observed by", inf.observer);
-        // PRESTO prints mjd_f with "%.15f" and keeps the digits after the point.
-        const std::string f = format("%.15f", inf.mjd_f);
-        line("Epoch of observation (MJD)", std::to_string(inf.mjd_i) + f.substr(f.find('.')));
+        const Mjd epoch{inf.mjd_i, inf.mjd_f};
+        if (!epoch.valid()) throw Error(path, "mjd_f must be in [0, 1)");
+        line("Epoch of observation (MJD)", epoch.format(15));
         line("Barycentered?           " + yn, inf.bary ? "1" : "0");
       }
       line("Number of bins in the time series", format("%-11" PRIu64, inf.nsamples));

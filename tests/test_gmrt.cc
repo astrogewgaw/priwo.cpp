@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 #include <priwo/gmrt/hdr.h>
+#include <priwo/gmrt/raw.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -92,4 +93,70 @@ TEST_CASE("gmrt: invalid values are refused, and the file is left alone") {
     CHECK_THROWS_AS(gmrt::writeahdr(tmp.path, r), priwo::Error);
   }
   CHECK(read_bytes(tmp.path) == text());
+}
+
+namespace {
+  // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+  const std::string hdr
+      = "# A made-up header.\n"
+        "Site : GMRT\n"
+        "Proposal :\n"
+        "Date : 27/12/2026\n"
+        "Num Channels : 4\n"
+        "Channel width : -0.5\n"
+        "Frequency Ch.1 : 500.0\n"
+        "Num bits/sample : 16\n"
+        "UTC : 12:34:56\n"
+        "Coordinates : 05:34:31.9, 22:00:52\n"
+        "Sampling Time : 0.001\n";
+
+  struct RawFiles {
+    TempFile raw{".raw"};
+    fs::path header;
+    RawFiles(const std::string& suffix, const std::string& text, const std::string& data)
+        : header(raw.path) {
+      header += suffix;
+      write_bytes(header, text);
+      write_bytes(raw.path, data);
+    }
+    ~RawFiles() { fs::remove(header); }
+    RawFiles(const RawFiles&) = delete;
+    RawFiles& operator=(const RawFiles&) = delete;
+  };
+}  // namespace
+
+TEST_CASE("gmrt: raw data with a .hdr") {
+  std::string data;
+  for (char i = 0; i < 12; ++i) data += {i, 1};
+  const RawFiles files(".hdr", hdr, data);
+  const gmrt::Raw raw = gmrt::readraw(files.raw.path, gmrt::HeaderKind::hdr);
+  CHECK(raw.nf == 4);
+  CHECK(raw.nt == 3);
+  CHECK(std::get<std::vector<std::uint16_t>>(raw.data)[2 * 4 + 1] == 256 + 9);
+  const priwo::Record& h = raw.header;
+  CHECK(h.f64("dt") == 1000.0);
+  CHECK(h.f64("fl") == 498.25);
+  CHECK(h.f64("fh") == 500.0);
+  CHECK(h.f64("bw") == 2.0);
+  CHECK(h.str("ra") == "05h34m31.9s");
+  CHECK(h.str("dec") == "22d00m52s");
+  CHECK(h.str("istdatetime") == "27/12/2026 12:34:56");
+  CHECK(h.str("proposal") == "");
+}
+
+TEST_CASE("gmrt: raw data with a .ahdr, whole or truncated") {
+  const std::string row(4096 * std::size_t{2}, '\1');
+  const RawFiles files(".ahdr", text(), row + row);
+  CHECK(gmrt::readraw(files.raw.path, gmrt::HeaderKind::ahdr).nt == 2);
+  write_bytes(files.raw.path, row + "0");
+  CHECK_THROWS_WITH_AS(gmrt::readraw(files.raw.path, gmrt::HeaderKind::ahdr),
+                       doctest::Contains("truncated"), priwo::Error);
+}
+
+TEST_CASE("gmrt: a huge channel count is rejected") {
+  const std::string huge
+      = replaced(replaced(hdr, ": 4\n", ": 2305843009213693952\n"), ": 16", ": 64");
+  const RawFiles files(".hdr", huge, std::string(8, '\0'));
+  CHECK_THROWS_WITH_AS(gmrt::readraw(files.raw.path, gmrt::HeaderKind::hdr),
+                       doctest::Contains("too large"), priwo::Error);
 }

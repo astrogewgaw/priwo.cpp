@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <variant>
 #include <vector>
@@ -29,13 +30,17 @@ namespace priwo::gmrt {
   namespace detail {
     template <typename T>
     std::vector<T> decode_raw(const fs::path& path, const std::string& bytes, std::size_t nf) {
+      if (nf > std::numeric_limits<std::size_t>::max() / sizeof(T)) {
+        throw Error(path, "nf is too large");
+      }
       if (bytes.size() % (nf * sizeof(T)) != 0) throw Error(path, "GMRT raw data is truncated");
       priwo::detail::ByteReader r(bytes, Endian::little, "GMRT raw data");
       return r.get_n<T>(bytes.size() / sizeof(T));
     }
   }  // namespace detail
 
-  /// Read GMRT raw data `path` and its header `path`.hdr or `path`.ahdr.
+  /// Read GMRT raw data `path` and its header `path`.hdr or `path`.ahdr. The
+  /// header's dt is in microseconds from a .hdr, but in seconds from a .ahdr.
   inline Raw readraw(const fs::path& path, HeaderKind kind) {
     fs::path hp = path;
     hp += kind == HeaderKind::hdr ? ".hdr" : ".ahdr";

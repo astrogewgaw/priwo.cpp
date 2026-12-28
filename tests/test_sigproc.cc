@@ -5,7 +5,9 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common.h"
@@ -417,4 +419,35 @@ TEST_CASE("non-ASCII file names") {
     CHECK(std::string(e.what()).find("нет.fil") != std::string::npos);
   }
   fs::remove_all(dir);
+}
+
+TEST_CASE("readfil/writefil: bad or huge channel and IF counts are rejected") {
+  TempFile tmp(".fil");
+  Header h;
+  h.nbits = 64;
+  for (const auto& [nchans, nifs] : {std::pair{4, 0}, {4, -1}, {1073741824, 1073741824}}) {
+    CAPTURE(nifs);
+    h.nchans = nchans;
+    h.nifs = nifs;
+    writehdr(tmp.path, h);
+    write_bytes(tmp.path, read_bytes(tmp.path) + std::string(64, 'a'));
+    CHECK_THROWS_AS(readfil(tmp.path), priwo::Error);
+    CHECK_THROWS_AS(writefil(tmp.path, h, std::vector<double>(8)), priwo::Error);
+  }
+}
+
+TEST_CASE("readfil: a sample that the requested type cannot hold is an error") {
+  TempFile tmp(".fil");
+  Header h;
+  h.nchans = 1;
+  h.nbits = 32;
+  for (const float bad : {256.0f, -1.0f, 1.5f, std::numeric_limits<float>::quiet_NaN()}) {
+    CAPTURE(bad);
+    writefil(tmp.path, h, std::vector<float>{255.0f, bad});
+    CHECK_THROWS_WITH_AS(readfil<std::uint8_t>(tmp.path), doctest::Contains("does not fit"),
+                         priwo::Error);
+    CHECK(readfil(tmp.path).data.size() == 2);
+  }
+  writefil(tmp.path, h, std::vector<float>{255.0f, 0.0f});
+  CHECK(readfil<std::uint8_t>(tmp.path).data == std::vector<std::uint8_t>{255, 0});
 }

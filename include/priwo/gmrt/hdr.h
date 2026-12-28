@@ -3,10 +3,12 @@
 // GMRT headers: a "key : value" header (<file>.hdr) or a "key = value" ASCII
 // header (<file>.ahdr). Frequencies are returned in MHz, and the derived
 // fields fl, fh, bw and istdatetime are added. Only ASCII headers can be written.
+//
+// Beware: dt is in microseconds from a .hdr, but in seconds from a .ahdr. And the
+// isttime and istdatetime of a .hdr come from its "UTC" line, despite their names.
 
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -291,8 +293,10 @@ namespace priwo::gmrt {
       const auto time = h.str("isttime");
       if (!date) throw Error("missing 'istdate'");
       if (!time) throw Error("missing 'isttime'");
-      // Drop the last three characters of the time (sub-millisecond digits).
-      const std::string clock = time->size() >= 3 ? time->substr(0, time->size() - 3) : "";
+      // Drop the last three digits of the seconds, if they have more than three.
+      const auto dot = time->find('.');
+      const bool drop = dot != std::string::npos && time->size() - dot > 4;
+      const std::string clock = time->substr(0, time->size() - (drop ? 3 : 0));
       h.set("istdatetime", *date + " " + clock);
     }
 
@@ -309,7 +313,8 @@ namespace priwo::gmrt {
       return parts;
     }
 
-    /// The one ':' with whitespace on both sides; npos if none or several.
+    /// The one ':' with whitespace on both sides, or one that ends the line after
+    /// whitespace; npos if none or several.
     inline std::size_t colon(const std::string& line) {
       std::size_t found = std::string::npos;
       for (std::size_t i = 1; i + 1 < line.size(); ++i) {
@@ -319,20 +324,15 @@ namespace priwo::gmrt {
           found = i;
         }
       }
+      // "key :", without a value.
+      if (found == std::string::npos && line.size() > 1 && line.back() == ':'
+          && std::isspace(static_cast<unsigned char>(line[line.size() - 2]))) {
+        return line.size() - 1;
+      }
       return found;
     }
 
     // ---- Writing "key = value" headers ----
-
-    /// A number in one of the header's printf formats.
-    template <typename... Args> std::string print(const char* format, Args... args) {
-      const int n = std::snprintf(nullptr, 0, format, args...);
-      if (n < 0) throw Error("cannot format a header value");
-      std::string s(static_cast<std::size_t>(n) + 1, '\0');
-      std::snprintf(s.data(), s.size(), format, args...);
-      s.pop_back();
-      return s;
-    }
 
     /// Names, each followed by a space.
     inline std::string name_list(const std::vector<std::string>& names) {
@@ -376,7 +376,8 @@ namespace priwo::gmrt {
       if (bits.empty() || bits.size() > 64) throw Error(key + ": invalid antenna mask");
       std::uint64_t mask = 0;
       for (const bool bit : bits) mask = mask << 1U | (bit ? 1U : 0U);
-      return print("0x%llx", static_cast<unsigned long long>(mask));  // NOLINT(google-runtime-int)
+      return priwo::detail::format(
+          "0x%llx", static_cast<unsigned long long>(mask));  // NOLINT(google-runtime-int)
     }
 
     /// The text of one field of a GMRT ASCII header, which `h` holds as `value`.
@@ -399,10 +400,10 @@ namespace priwo::gmrt {
         case Kind::number: {
           const double v = finite(h, key);
           if (key == "pfbtaps") return priwo::detail::display(v);
-          if (key == "dt") return print("%.2f", v * 1e6);
-          if (key == "f0") return print("%f", v * 1e6);
-          if (key == "df") return print("%f", signed_width(h) * 1e6);
-          return print("%f", v);
+          if (key == "dt") return priwo::detail::format("%.2f", v * 1e6);
+          if (key == "f0") return priwo::detail::format("%f", v * 1e6);
+          if (key == "df") return priwo::detail::format("%f", signed_width(h) * 1e6);
+          return priwo::detail::format("%f", v);
         }
         case Kind::flag:
           // The files have a space after these.

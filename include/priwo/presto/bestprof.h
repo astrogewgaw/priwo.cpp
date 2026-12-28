@@ -79,6 +79,15 @@ namespace priwo::presto {
     /// Width of the key column, after "# ".
     inline constexpr std::size_t bestprof_key_width = 17;
 
+    /// Check that the profile is as long as the header says, if it does.
+    inline void check_nbins(const fs::path& path, const Bestprof& bp) {
+      const auto nbins = bp.number("Profile Bins");
+      if (nbins && *nbins != static_cast<double>(bp.data.size())) {
+        throw Error(path, "profile has " + std::to_string(bp.data.size())
+                              + " bins, but the header says " + *bp.get("Profile Bins"));
+      }
+    }
+
     inline Bestprof parse_bestprof(const fs::path& path, const std::string& raw) {
       Bestprof bp;
       bp.crlf = raw.find("\r\n") != std::string::npos;
@@ -131,10 +140,12 @@ namespace priwo::presto {
         if (!v) throw Error(path, "line " + std::to_string(i + 1) + ": not a number");
         bp.data.push_back(*v);
       }
+      check_nbins(path, bp);
       return bp;
     }
 
-    inline std::string format_bestprof(const Bestprof& bp) {
+    inline std::string format_bestprof(const fs::path& path, const Bestprof& bp) {
+      check_nbins(path, bp);
       using priwo::detail::format;
       std::string s;
       for (const auto& e : bp.header) {
@@ -154,7 +165,7 @@ namespace priwo::presto {
   /// Write a PRESTO .bestprof file, as prepfold does. The file is written
   /// atomically.
   inline void writebestprof(const fs::path& path, const Bestprof& bp) {
-    priwo::detail::write_file(path, detail::format_bestprof(bp));
+    priwo::detail::write_file(path, detail::format_bestprof(path, bp));
   }
 
 }  // namespace priwo::presto

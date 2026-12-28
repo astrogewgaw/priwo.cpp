@@ -4,13 +4,11 @@
 // precision.
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -45,17 +43,12 @@ namespace priwo {
     /// Format with exactly `decimals` digits after the point, rounding the
     /// fraction and carrying into the day if needed.
     std::string format(int decimals) const {
-      std::array<char, 64> buf{};
-      std::snprintf(buf.data(), buf.size(), "%.*f", decimals, frac);
-      std::string f = buf.data();
-      std::int64_t d = day;
-      if (f[0] == '1') {
-        ++d;
-        std::snprintf(buf.data(), buf.size(), "%.*f", decimals, 0.0);
-        f = buf.data();
-      }
-      return std::to_string(d) + f.substr(1);
+      const std::string f = detail::format("%.*f", decimals, frac);  // 0.xxx, or 1.000
+      return std::to_string(f[0] == '1' ? day + 1 : day) + f.substr(1);
     }
+
+    /// Whether `frac` is in [0, 1), as it must be to write the MJD.
+    bool valid() const { return frac >= 0.0 && frac < 1.0; }
 
     /// Parse an MJD written in decimal, keeping every digit of the fraction
     /// that a double can hold. Fortran D exponents are accepted.
@@ -142,6 +135,11 @@ namespace priwo {
       return out;
     }
 
+    /// Whether `s` is one whitespace-separated token.
+    inline bool is_token(std::string_view s) {
+      return !s.empty() && s.find_first_of(" \t\r\n\v\f") == std::string_view::npos;
+    }
+
     /// Bytes [a, b) of `line`, clamped to its length.
     inline std::string cols(const std::string& line, std::size_t a, std::size_t b) {
       if (b > line.size()) b = line.size();
@@ -158,7 +156,7 @@ namespace priwo {
         if (c == 'd' || c == 'D') c = 'e';
       }
       char* end = nullptr;
-      const double v = std::strtod(t.c_str(), &end);
+      const double v = to_double(t, &end);
       if (end != t.c_str() + t.size()) return std::nullopt;
       return v;
     }
@@ -187,12 +185,11 @@ namespace priwo {
       if (std::isnan(v)) return "NaN";
       if (std::isinf(v)) return v < 0 ? "-inf" : "inf";
       if (v == 0.0) return std::signbit(v) ? "-0" : "0";
-      std::array<char, 64> buf{};
+      std::string e;  // [-]d.ddde[+-]xx
       for (int digits = 1; digits <= 17; ++digits) {
-        std::snprintf(buf.data(), buf.size(), "%.*e", digits - 1, v);
-        if (std::strtod(buf.data(), nullptr) == v) break;
+        e = format("%.*e", digits - 1, v);
+        if (to_double(e) == v) break;
       }
-      std::string e = buf.data();  // [-]d.ddde[+-]xx
       const bool negative = e[0] == '-';
       if (negative) e.erase(0, 1);
       const auto at = e.find('e');
@@ -259,7 +256,7 @@ namespace priwo {
       day = *v;
     }
     double frac = 0.0;
-    if (!fp.empty()) frac = std::strtod(("0." + std::string(fp)).c_str(), nullptr);
+    if (!fp.empty()) frac = detail::to_double("0." + std::string(fp));
     return negative ? Mjd::make(-day, -frac) : Mjd::make(day, frac);
   }
 

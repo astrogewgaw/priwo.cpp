@@ -118,23 +118,24 @@ namespace priwo::spotlight {
     gmrt::detail::put_line(out, "Observer", h.observer);
     gmrt::detail::put_line(out, "GTAC title", h.gtactitle);
     gmrt::detail::put_line(out, "Source", h.source);
-    gmrt::detail::put_line(out, "Source RA (Rad)", gmrt::detail::print("%f", h.ra));
-    gmrt::detail::put_line(out, "Source DEC (Rad)", gmrt::detail::print("%f", h.dec));
+    gmrt::detail::put_line(out, "Source RA (Rad)", priwo::detail::format("%f", h.ra));
+    gmrt::detail::put_line(out, "Source DEC (Rad)", priwo::detail::format("%f", h.dec));
     gmrt::detail::put_line(out, "Channels", integer(h.nf));
-    gmrt::detail::put_line(out, "Bandwidth (MHz)", gmrt::detail::print("%f", h.bw));
-    gmrt::detail::put_line(out, "Frequency Ch. 0  (Hz)", gmrt::detail::print("%f", h.f0 * 1e6));
-    gmrt::detail::put_line(out, "Channel width (Hz)", gmrt::detail::print("%f", h.df * 1e6));
-    gmrt::detail::put_line(out, "Sampling time  (uSec)", gmrt::detail::print("%.2f", h.dt));
+    gmrt::detail::put_line(out, "Bandwidth (MHz)", priwo::detail::format("%f", h.bw));
+    gmrt::detail::put_line(out, "Frequency Ch. 0  (Hz)", priwo::detail::format("%f", h.f0 * 1e6));
+    gmrt::detail::put_line(out, "Channel width (Hz)", priwo::detail::format("%f", h.df * 1e6));
+    gmrt::detail::put_line(out, "Sampling time  (uSec)", priwo::detail::format("%.2f", h.dt));
     gmrt::detail::put_line(out, "Antenna mask pol1",
-                           gmrt::detail::print("0x%x", unsigned{h.mask_x}));
+                           priwo::detail::format("0x%x", unsigned{h.mask_x}));
     gmrt::detail::put_line(out, "Antennas pol1", gmrt::detail::name_list(h.ant_x));
     gmrt::detail::put_line(out, "Antenna mask pol2",
-                           gmrt::detail::print("0x%x", unsigned{h.mask_y}));
+                           priwo::detail::format("0x%x", unsigned{h.mask_y}));
     gmrt::detail::put_line(out, "Antennas pol2", gmrt::detail::name_list(h.ant_y));
     gmrt::detail::put_line(out, "Beam mode", h.beammode);
     gmrt::detail::put_line(out, "No. of stokes", integer(h.npol));
     gmrt::detail::put_line(out, "Num bits/sample", integer(h.nbits));
-    gmrt::detail::put_line(out, "De-Disperion DM", h.dm ? gmrt::detail::print("%f", *h.dm) : "NA");
+    gmrt::detail::put_line(out, "De-Disperion DM",
+                           h.dm ? priwo::detail::format("%f", *h.dm) : "NA");
     out += "## -------------------------------------------------------\n";
     gmrt::detail::put_line(out, "No. of PC Baselines", integer(h.nbaselines));
     // SPOTLIGHT's tool writes a space after this number, and only this one.
@@ -142,9 +143,10 @@ namespace priwo::spotlight {
     gmrt::detail::put_line(out, "Total No. of Beams/host", integer(h.nbeamsperhost));
     out += "## -         RA             DEC   BM-Idx   BM-SubIdx\n";
     for (const auto& b : h.beams) {
-      out += gmrt::detail::print("%15.10f %15.10f      %3lld         %3lld\n", b.ra, b.dec,
-                                 static_cast<long long>(b.bmidx),      // NOLINT(google-runtime-int)
-                                 static_cast<long long>(b.bmsubidx));  // NOLINT(google-runtime-int)
+      out += priwo::detail::format(
+          "%15.10f %15.10f      %3lld         %3lld\n", b.ra, b.dec,
+          static_cast<long long>(b.bmidx),      // NOLINT(google-runtime-int)
+          static_cast<long long>(b.bmsubidx));  // NOLINT(google-runtime-int)
     }
     gmrt::detail::put_line(out, "Date", h.istdate);
     gmrt::detail::put_line(out, "IST Time", h.isttime);

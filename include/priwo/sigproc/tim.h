@@ -16,6 +16,7 @@ namespace priwo::sigproc {
   };
 
   /// Read a SIGPROC time series, converting the samples to T.
+  /// Throws if an integer T cannot hold a sample exactly.
   template <typename T = float> TimeSeries<T> readtim(const fs::path& path) {
     priwo::detail::File f(path, "rb");
     TimeSeries<T> tim;

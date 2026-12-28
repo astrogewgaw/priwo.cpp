@@ -35,13 +35,12 @@ namespace priwo::sigproc {
 
   /// Read a SIGPROC filterbank file, unpacking 1/2/4-bit data and
   /// converting every sample to T. Throws if the data does not hold a whole
-  /// number of time samples.
+  /// number of time samples, or if an integer T cannot hold a sample exactly.
   template <typename T = float> Filterbank<T> readfil(const fs::path& path) {
     priwo::detail::File f(path, "rb");
     Filterbank<T> fil;
     fil.hdr = detail::readhdr(f);
-    if (!fil.hdr.nchans || *fil.hdr.nchans < 1) f.fail("SIGPROC header has no valid nchans");
-    fil.data = detail::read_samples<T>(f, fil.hdr, fil.nchans() * fil.nifs());
+    fil.data = detail::read_samples<T>(f, fil.hdr, detail::row_of(path, fil.hdr));
     return fil;
   }
 
@@ -51,9 +50,7 @@ namespace priwo::sigproc {
   /// written atomically: on any error, nothing is left at `path`.
   template <typename T>
   void writefil(const fs::path& path, const Header& hdr, const std::vector<T>& data) {
-    if (!hdr.nchans || *hdr.nchans < 1) throw Error(path, "SIGPROC header has no valid nchans");
-    const std::size_t row
-        = static_cast<std::size_t>(*hdr.nchans) * static_cast<std::size_t>(hdr.nifs.value_or(1));
+    const std::size_t row = detail::row_of(path, hdr);
     if (data.size() % row != 0) throw Error(path, "data size is not a multiple of nchans * nifs");
     detail::check_samples(path, hdr, data.size());
     std::string bytes = detail::header_bytes(path, hdr);

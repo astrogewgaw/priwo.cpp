@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
@@ -87,13 +88,12 @@ namespace priwo::tempo {
     inline double toa_number(const fs::path& path, const std::string& s, const char* what,
                              std::size_t line) {
       const std::string t = priwo::detail::trim(s);
-      char* end = nullptr;
-      const double v = std::strtod(t.c_str(), &end);
-      if (t.empty() || end != t.c_str() + t.size()) {
+      const auto v = priwo::detail::parse_double(t);
+      if (!v) {
         throw Error(path,
                     "line " + std::to_string(line) + ": cannot parse " + what + " '" + t + "'");
       }
-      return v;
+      return *v;
     }
 
     inline std::optional<double> toa_opt(const fs::path& path, const std::string& s,
@@ -110,6 +110,22 @@ namespace priwo::tempo {
       }
       t.mjd = *m;
       t.mjd_decimals = decimals(s);
+    }
+
+    /// `v` with at least `decimals` decimals, and as many more as it takes to
+    /// read back the same double.
+    inline std::string at_least(double v, int decimals) {
+      using priwo::detail::format;
+      using priwo::detail::to_double;
+      for (; decimals <= 17; ++decimals) {
+        std::string s = format("%.*f", decimals, v);
+        if (to_double(s) == v) return s;
+      }
+      for (int digits = 1; digits < 17; ++digits) {
+        std::string s = format("%.*g", digits, v);
+        if (to_double(s) == v) return s;
+      }
+      return format("%.17g", v);
     }
   }  // namespace detail
 
@@ -172,7 +188,9 @@ namespace priwo::tempo {
   }
 
   /// Format a TOA: as it was read, if unchanged; otherwise afresh, throwing
-  /// rather than shifting columns if a field does not fit.
+  /// if a field does not fit its column, or would not read back. The MJD is
+  /// rounded to the decimals that fit. Fields that the format has no place for
+  /// (flags outside TEMPO2, a DM or phase offset in it) are left out.
   inline std::string format_toa(const Toa& t, const fs::path& path = {}) {
     using priwo::detail::format;
     using priwo::detail::pad_left;
@@ -186,7 +204,15 @@ namespace priwo::tempo {
       }
       if (unchanged) return *t.raw;
     }
-    const std::string m = t.mjd.format(static_cast<int>(std::max<std::size_t>(t.mjd_decimals, 1)));
+    if (!t.mjd.valid()) throw Error(path, "the fraction of a TOA must be in [0, 1)");
+    // The most decimals that fit: any number, 14 in 20 columns, or 13.
+    int decimals = static_cast<int>(std::max<std::size_t>(t.mjd_decimals, 1));
+    if (t.format == TimFormat::princeton) {
+      decimals = std::min(decimals, 14);
+    } else if (t.format != TimFormat::tempo2) {
+      decimals = std::min(decimals, 13);
+    }
+    const std::string m = t.mjd.format(decimals);
     auto fit = [&](const std::string& s, std::size_t width, const char* what) {
       if (s.size() > width) {
         throw Error(path, std::string(what) + " '" + s + "' is wider than " + std::to_string(width)
@@ -196,10 +222,23 @@ namespace priwo::tempo {
     auto fixed = [&](std::size_t width) {
       const auto dot = m.find('.');
       const std::string ip = m.substr(0, dot);
-      std::string fp = dot == std::string::npos ? "" : m.substr(dot + 1);
+      const std::string fp = dot == std::string::npos ? "" : m.substr(dot + 1);
       fit(ip, width, "TOA");
-      fp = pad_right(fp.substr(0, std::min<std::size_t>(fp.size(), 13)), 13);
-      return pad_left(ip, width) + "." + fp;
+      return pad_left(ip, width) + "." + pad_right(fp, 13);
+    };
+    auto number = [&](double v, int width, int places, const char* what) {
+      std::string s = format("%*.*f", width, places, v);
+      fit(s, static_cast<std::size_t>(width), what);
+      return s;
+    };
+    // An uncertainty that would become zero is an error.
+    auto error = [&](int width) {
+      std::string s = number(t.error, width, 2, "uncertainty");
+      if (t.error != 0.0 && priwo::detail::to_double(s) == 0.0) {
+        throw Error(path, "uncertainty " + detail::at_least(t.error, 3)
+                              + " is too small for this TOA format");
+      }
+      return s;
     };
     switch (t.format) {
       case TimFormat::princeton: {
@@ -207,31 +246,37 @@ namespace priwo::tempo {
         if (t.site.empty()) throw Error(path, "a Princeton TOA needs a site code");
         fit(t.name, 13, "name");
         fit(m, 20, "TOA");
-        std::string s = t.site + " " + pad_right(t.name, 13) + format("%9.3f", t.freq)
-                        + pad_left(m, 20) + format("%9.2f", t.error);
-        if (t.dm_offset) s += std::string(15, ' ') + format("%10.4f", *t.dm_offset);
+        std::string s = t.site + " " + pad_right(t.name, 13) + number(t.freq, 9, 3, "frequency")
+                        + pad_left(m, 20) + error(9);
+        if (t.dm_offset) s += std::string(15, ' ') + number(*t.dm_offset, 10, 4, "DM correction");
         return s;
       }
       case TimFormat::parkes: {
         fit(t.site, 1, "site");
         fit(t.name, 24, "name");
-        return " " + pad_right(t.name, 24) + format("%9.3f", t.freq) + fixed(7)
-               + format("%8.2f%8.2f", t.phase_offset.value_or(0.0), t.error) + std::string(8, ' ')
-               + t.site;
+        return " " + pad_right(t.name, 24) + number(t.freq, 9, 3, "frequency") + fixed(7)
+               + number(t.phase_offset.value_or(0.0), 8, 2, "phase offset") + error(8)
+               + std::string(8, ' ') + t.site;
       }
       case TimFormat::itoa: {
         fit(t.site, 2, "site");
         fit(t.name, 9, "name");
-        return pad_right(t.name, 9) + fixed(5)
-               + format("%6.2f%11.4f%10.6f  ", t.error, t.freq, t.dm_offset.value_or(0.0))
+        return pad_right(t.name, 9) + fixed(5) + error(6) + number(t.freq, 11, 4, "frequency")
+               + number(t.dm_offset.value_or(0.0), 10, 6, "DM correction") + "  "
                + pad_right(t.site, 2);
       }
       case TimFormat::tempo2: {
-        if (t.name.empty() || t.site.empty()) {
-          throw Error(path, "TEMPO2 TOAs need a name and a site");
+        using priwo::detail::is_token;
+        if (!is_token(t.name) || !is_token(t.site)) {
+          throw Error(path, "TEMPO2 TOAs need a name and a site, without spaces");
         }
-        std::string s = t.name + format(" %.6f ", t.freq) + m + format(" %.3f ", t.error) + t.site;
+        std::string s = t.name + " " + detail::at_least(t.freq, 6) + " " + m + " "
+                        + detail::at_least(t.error, 3) + " " + t.site;
         for (const auto& [k, v] : t.flags) {
+          // Only the last flag may lack a value.
+          if (!is_token(k) || (!is_token(v) && !(v.empty() && &k == &t.flags.back().first))) {
+            throw Error(path, "TEMPO2 flags and their values must not be empty or have spaces");
+          }
           s += " -";
           s += k;
           s += ' ';
@@ -244,7 +289,8 @@ namespace priwo::tempo {
   }
 
   /// A .tim file in the Princeton, Parkes, ITOA or TEMPO2 format. Every line
-  /// is kept; line types are told apart as PINT does (pint.toa._toa_format).
+  /// is kept; line types are told apart as PINT does (pint.toa._toa_format),
+  /// except that after "FORMAT 1" no line is taken for a Princeton or Parkes TOA.
   struct TimFile {
     std::vector<TimLine> lines;
     priwo::detail::LineStyle style;
@@ -267,7 +313,7 @@ namespace priwo::tempo {
       const std::string& l = raw[i];
       const std::size_t no = i + 1;
       TimLine line;
-      if (detail::is_princeton(l)) {
+      if (!tempo2 && detail::is_princeton(l)) {
         line.toa = parse_toa(l, TimFormat::princeton, path, no);
       } else if (detail::is_comment(l)) {
         line.kind = TimLine::Kind::comment;
@@ -280,7 +326,7 @@ namespace priwo::tempo {
       } else if (priwo::detail::trim(l).empty()) {
         line.kind = TimLine::Kind::blank;
         line.text = l;
-      } else if (l[0] == ' ' && l.size() > 41 && l[41] == '.') {
+      } else if (!tempo2 && l[0] == ' ' && l.size() > 41 && l[41] == '.') {
         line.toa = parse_toa(l, TimFormat::parkes, path, no);
       } else if (tempo2 || l.size() > 80) {
         line.toa = parse_toa(l, TimFormat::tempo2, path, no);

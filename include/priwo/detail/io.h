@@ -1,5 +1,7 @@
 #pragma once
 
+#include <locale.h>  // NOLINT(modernize-deprecated-headers): newlocale
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -10,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -19,6 +22,9 @@
 
 #if !defined(_WIN32)
 #  include <sys/types.h>  // off_t, for fseeko/ftello
+#endif
+#if defined(__APPLE__)
+#  include <xlocale.h>
 #endif
 
 namespace priwo {
@@ -48,23 +54,23 @@ namespace priwo {
 
   namespace detail {
 
-    /// Open a file in binary mode ("rb" or "wb"). Text mode is never used, so
+    /// Open a file in binary mode ("rb", "wb" or "r+b"). Text mode is never used, so
     /// that files are written byte for byte the same on every platform.
     inline FILE* open_file(const fs::path& path, const char* mode) {
 #if defined(_WIN32)
       // Native Windows paths are UTF-16: open them with the wide API, so that
       // paths outside the current code page work.
-      const wchar_t* wmode = mode[0] == 'r' ? L"rb" : L"wb";
+      const std::wstring wmode(mode, mode + std::strlen(mode));
 #  if defined(_MSC_VER)
       FILE* f = nullptr;
-      const errno_t rc = _wfopen_s(&f, path.c_str(), wmode);
+      const errno_t rc = _wfopen_s(&f, path.c_str(), wmode.c_str());
       if (rc != 0) errno = rc;
       return f;
 #  else
-      return _wfopen(path.c_str(), wmode);
+      return _wfopen(path.c_str(), wmode.c_str());
 #  endif
 #else
-      return std::fopen(path.c_str(), mode[0] == 'r' ? "rb" : "wb");
+      return std::fopen(path.c_str(), mode);
 #endif
     }
 
@@ -72,8 +78,10 @@ namespace priwo {
     /// every error message can name the offending file.
     class File {
     public:
-      /// Open `path` for reading ("rb") or writing ("wb").
-      File(const fs::path& path, const char* mode) : path_(path) {
+      File(const fs::path& path, const char* mode) : File(path, mode, path) {}
+
+      /// Open `path`, but call it `name` in errors.
+      File(const fs::path& path, const char* mode, fs::path name) : path_(std::move(name)) {
         errno = 0;
         f_.reset(open_file(path, mode));
         if (!f_) fail("cannot open file: " + std::generic_category().message(errno));
@@ -134,6 +142,12 @@ namespace priwo {
         if (rc != 0) fail("seek error");
       }
 
+      /// Close the file, throwing on failure: a full network disk may only be
+      /// reported here.
+      void close() {
+        if (std::fclose(f_.release()) != 0) fail("write error");
+      }
+
     private:
       fs::path path_;
       struct Closer {
@@ -168,8 +182,49 @@ namespace priwo {
       return b < e ? std::string(b, e) : std::string();
     }
 
-    /// snprintf into a std::string.
+    /// Makes strtod and printf use '.' in this thread, whatever locale the
+    /// program has set, for as long as it lives.
+    class NumericCLocale {
+    public:
+#if defined(_WIN32)
+      NumericCLocale()
+          : mode_(_configthreadlocale(_ENABLE_PER_THREAD_LOCALE)),
+            old_(setlocale(LC_NUMERIC, nullptr)) {
+        setlocale(LC_NUMERIC, "C");
+      }
+      ~NumericCLocale() {
+        setlocale(LC_NUMERIC, old_.c_str());
+        _configthreadlocale(mode_);
+      }
+#else
+      NumericCLocale() : old_(uselocale(c_locale())) {}
+      ~NumericCLocale() { uselocale(old_); }
+#endif
+      NumericCLocale(const NumericCLocale&) = delete;
+      NumericCLocale& operator=(const NumericCLocale&) = delete;
+
+    private:
+#if defined(_WIN32)
+      int mode_;
+      std::string old_;
+#else
+      static locale_t c_locale() {
+        static const locale_t c = newlocale(LC_ALL_MASK, "C", static_cast<locale_t>(nullptr));
+        return c;
+      }
+      locale_t old_;
+#endif
+    };
+
+    /// strtod, always with '.' as the decimal point.
+    inline double to_double(const std::string& s, char** end = nullptr) {
+      const NumericCLocale locale;
+      return std::strtod(s.c_str(), end);
+    }
+
+    /// snprintf into a std::string, always with '.' as the decimal point.
     template <typename... Args> std::string format(const char* fmt, Args... args) {
+      const NumericCLocale locale;
       int n = std::snprintf(nullptr, 0, fmt, args...);
       std::string out(static_cast<std::size_t>(n), '\0');
       std::snprintf(out.data(), out.size() + 1, fmt, args...);
@@ -189,26 +244,78 @@ namespace priwo {
       return out;
     }
 
-    /// Write `bytes` to `path` atomically: to a temporary file next to it,
-    /// renamed over `path` once complete. If anything fails, the temporary
-    /// file is removed and `path` is left as it was.
-    inline void write_file(const fs::path& path, const std::string& bytes) {
-      fs::path tmp = path;
-      tmp += ".priwo-tmp";
-      try {
-        {
-          File f(tmp, "wb");
-          f.write_bytes(bytes.data(), bytes.size());
-          if (std::fflush(f.get()) != 0) f.fail("write error");
-        }
-        std::error_code ec;
-        fs::rename(tmp, path, ec);
-        if (ec) throw Error(path, "cannot replace file: " + ec.message());
-      } catch (...) {
-        std::error_code ignored;
-        fs::remove(tmp, ignored);
-        throw;
+    /// The file that `path` names, following symbolic links, even dangling ones.
+    inline fs::path link_target(const fs::path& path) {
+      constexpr int max_links = 40;  // As in Linux; ends a loop of links.
+      fs::path target = path;
+      std::error_code ec;
+      for (int i = 0; i < max_links && fs::is_symlink(target, ec); ++i) {
+        target = target.parent_path() / fs::read_symlink(target, ec);
       }
+      return target;
+    }
+
+    /// A file written in full under a temporary name, next to `path`, and
+    /// renamed over it by commit(). Without a commit(), or if anything fails,
+    /// the temporary file is removed and `path` is left as it was. A device or
+    /// a pipe cannot be replaced, and is written to directly.
+    class AtomicFile {
+    public:
+      AtomicFile(const fs::path& path, const std::string& bytes) : target_(link_target(path)) {
+        std::error_code ec;
+        const fs::file_status status = fs::status(path, ec);
+        const bool exists = fs::exists(status);
+        if (exists && !fs::is_regular_file(status)) {
+          File f(path, "wb");
+          f.write_bytes(bytes.data(), bytes.size());
+          f.close();
+          return;
+        }
+        // A rename would replace even a file that may not be written.
+        if (exists) File(path, "r+b");
+        // Random, so that no other writer has it: not in another thread, process,
+        // or machine that shares the disk.
+        std::random_device random;
+        tmp_ = target_;
+        tmp_ += "." + std::to_string(random()) + "-" + std::to_string(random()) + ".priwo-tmp";
+        try {
+          File f(tmp_, "wb", path);
+          if (exists) {
+            fs::permissions(tmp_, status.permissions(), ec);
+            if (ec) f.fail("cannot set file mode: " + ec.message());
+          }
+          f.write_bytes(bytes.data(), bytes.size());
+          f.close();
+        } catch (...) {
+          discard();
+          throw;
+        }
+      }
+      ~AtomicFile() { discard(); }
+      AtomicFile(const AtomicFile&) = delete;
+      AtomicFile& operator=(const AtomicFile&) = delete;
+
+      void commit() {
+        if (tmp_.empty()) return;
+        std::error_code ec;
+        fs::rename(tmp_, target_, ec);
+        if (ec) throw Error(target_, "cannot replace file: " + ec.message());
+        tmp_.clear();
+      }
+
+    private:
+      void discard() noexcept {
+        std::error_code ignored;
+        if (!tmp_.empty()) fs::remove(tmp_, ignored);
+      }
+
+      fs::path target_;
+      fs::path tmp_;  ///< Empty if there is nothing to rename
+    };
+
+    /// Write `bytes` to `path` atomically.
+    inline void write_file(const fs::path& path, const std::string& bytes) {
+      AtomicFile(path, bytes).commit();
     }
 
   }  // namespace detail

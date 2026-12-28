@@ -40,7 +40,7 @@ namespace priwo::presto {
   }
 
   /// Write `path` (a .fft file) and the .inf file with the same stem. Both
-  /// are checked before either is written, and each is written atomically.
+  /// are checked, and written under temporary names, before either is replaced.
   inline void writefft(const fs::path& path, const Inf& inf,
                        const std::vector<std::complex<float>>& data) {
     if (data.size() != inf.nsamples / 2) {
@@ -54,8 +54,10 @@ namespace priwo::presto {
       w.put(c.real());
       w.put(c.imag());
     }
-    priwo::detail::write_file(path, w.buf);
-    priwo::detail::write_file(inf_path, text);
+    // Both are complete before either replaces a file.
+    priwo::detail::AtomicFile data_file(path, w.buf), inf_file(inf_path, text);
+    data_file.commit();
+    inf_file.commit();
   }
 
   inline void writefft(const fs::path& path, const FFT& fft) { writefft(path, fft.inf, fft.data); }
